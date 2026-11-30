@@ -45,7 +45,10 @@ test('legacy desktop database migration preserves rows and builds FTS index', ()
       "SELECT rowid FROM video_search WHERE video_search MATCH 'Learning'"
     ).get();
     assert.equal(indexed.rowid, 1);
-    assert.equal(sqlite.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(sqlite.prepare('PRAGMA user_version').get().user_version, 3);
+    const columns = sqlite.prepare('PRAGMA table_info(videos)').all().map(column => column.name);
+    assert.ok(columns.includes('media_duration_seconds'));
+    assert.ok(columns.includes('media_inspected'));
 
     // Re-running migrations is safe and does not duplicate or delete data.
     migrateDesktopDatabase(db);
