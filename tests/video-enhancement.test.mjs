@@ -54,3 +54,8 @@ test('output size estimate is positive and increases with duration', () => {
   assert.ok(short > 0);
   assert.equal(long, short * 2);
 });
+
+
+test('portrait sources receive portrait-oriented 4K output dimensions', () => {
+  assert.ok(buildVideoFilter({ resolution: '2160p', portrait: true }).startsWith('scale=2160:3840:'));
+});
