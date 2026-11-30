@@ -60,3 +60,13 @@ test('output size estimate is positive and increases with duration', () => {
 test('portrait sources receive portrait-oriented 4K output dimensions', () => {
   assert.ok(buildVideoFilter({ resolution: '2160p', portrait: true }).startsWith('scale=2160:3840:'));
 });
+
+
+test('hardware encoder presets are supported with software fallback available', () => {
+  const nvenc = buildFfmpegArgs('in.mp4', 'out.mp4', { resolution: '1080p', encoder: 'h264_nvenc' });
+  const qsv = buildFfmpegArgs('in.mp4', 'out.mp4', { resolution: '1080p', encoder: 'h264_qsv' });
+  const software = buildFfmpegArgs('in.mp4', 'out.mp4', { resolution: '1080p', encoder: 'libx264' });
+  assert.ok(nvenc.includes('h264_nvenc'));
+  assert.ok(qsv.includes('h264_qsv'));
+  assert.ok(software.includes('libx264'));
+});
