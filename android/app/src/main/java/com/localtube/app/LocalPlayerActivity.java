@@ -56,6 +56,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private boolean controlsLocked = false;
     private boolean gesturesEnabled = true;
     private boolean forceLandscape = false;
+    private float speedBeforeBoost = 1f;
     private ListenableFuture<MediaController> future;
     private MediaController controller;
     private GestureDetector gestureDetector;
@@ -265,7 +266,9 @@ public class LocalPlayerActivity extends AppCompatActivity {
         bar.setElevation(dp(8));
 
         addControl(bar, "−10s", () -> seekBy(-SEEK_INTERVAL_MS));
-        addControl(bar, "1.0×", this::cycleSpeed).setTag("speed");
+        TextView speedControl = addControl(bar, "1.0×", this::cycleSpeed);
+        speedControl.setTag("speed");
+        speedControl.setOnLongClickListener(view -> { boostSpeedTemporarily(); return true; });
         addControl(bar, "FIT", this::cycleAspect).setTag("aspect");
         addControl(bar, "+1F", () -> seekBy(40L));
         addControl(bar, "A–B", this::setAbRepeat);
@@ -337,6 +340,22 @@ public class LocalPlayerActivity extends AppCompatActivity {
         TextView button = controlBar == null ? null : controlBar.findViewWithTag("speed");
         if (button != null) button.setText(String.format(java.util.Locale.US, "%.2g×", speed));
     }
+
+    private void boostSpeedTemporarily() {
+        if (controller == null) return;
+        speedBeforeBoost = controller.getPlaybackParameters().speed;
+        controller.setPlaybackParameters(new PlaybackParameters(2f));
+        Toast.makeText(this, "2× speed boost for 5 seconds", Toast.LENGTH_SHORT).show();
+        handler.removeCallbacks(speedBoostRestore);
+        handler.postDelayed(speedBoostRestore, 5_000L);
+    }
+
+    private final Runnable speedBoostRestore = () -> {
+        if (controller != null) {
+            controller.setPlaybackParameters(new PlaybackParameters(speedBeforeBoost));
+            applySavedSpeed(videoId);
+        }
+    };
 
     private void cycleSpeed() {
         if (controller == null) return;
