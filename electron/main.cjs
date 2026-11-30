@@ -330,7 +330,7 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
-  scheduleMissingDesktopThumbnails();
+  mainWindow.webContents.once('did-finish-load', scheduleMissingDesktopThumbnails);
 
   mainWindow.webContents.setWindowOpenHandler(() => ({
     action: 'deny'
