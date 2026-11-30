@@ -13,6 +13,6 @@ public final class PlaybackProgress {
             isCompleted(positionMs, durationMs)) {
             return 0L;
         }
-        return Math.min(positionMs, durationMs);
+        return positionMs >= durationMs ? 0L : positionMs;
     }
 }
