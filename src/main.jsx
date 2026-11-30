@@ -1119,14 +1119,6 @@ function VideoGrid({ videos, selected, onSelect, onPlay }) {
               </div>
             )}
 
-            <span
-              className={`source-chip ${
-                video.isLocal ? 'local' : 'online'
-              }`}
-            >
-              {video.isLocal && video.fileExists === false ? 'FILE MISSING' : video.isLocal ? 'ON DEVICE' : 'YOUTUBE'}
-            </span>
-
             <span className="card-play-icon" aria-hidden="true">
               <Play size={25} fill="currentColor" />
             </span>
@@ -1140,7 +1132,7 @@ function VideoGrid({ videos, selected, onSelect, onPlay }) {
 
           <div className="video-card-copy">
             <strong>{getDisplayVideoTitle(video)}</strong>
-            <span>{video.isLocal ? 'ON THIS DEVICE' : (video.channel_title || 'YOUTUBE CHANNEL')}</span>
+            {!video.isLocal && video.channel_title ? <span>{video.channel_title}</span> : null}
           </div>
           {Number(video.durationSeconds || video.duration_seconds) > 0 && Number(video.progressSeconds || video.position_seconds) > 0 && (
             <div className="card-progress" aria-label="Watch progress">
