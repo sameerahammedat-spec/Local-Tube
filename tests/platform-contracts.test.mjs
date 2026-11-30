@@ -119,6 +119,7 @@ test('Media3 service configures audio focus and CPU wake during local playback',
   assert.ok(service.includes('setAudioAttributes(audioAttributes, true)'));
   assert.ok(service.includes('setWakeMode(C.WAKE_MODE_LOCAL)'));
   assert.ok(manifest.includes('android.permission.WAKE_LOCK'));
+  assert.ok(manifest.includes('android.permission.MODIFY_AUDIO_SETTINGS'));
 });
 
 test('native local player exposes seek, speed, aspect, A-B repeat, sleep timer and PiP', () => {
