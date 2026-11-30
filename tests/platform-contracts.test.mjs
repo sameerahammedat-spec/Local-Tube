@@ -188,3 +188,11 @@ test('desktop local library creates cached posters with bounded FFmpeg concurren
   assert.ok(engine.includes('function extractThumbnail(inputPath, outputPath)'));
   assert.ok(preload.includes("subscribe('library:thumbnailUpdated', callback)"));
 });
+
+
+test('local player remembers playback speed per video', () => {
+  const activity = read('../android/app/src/main/java/com/localtube/app/LocalPlayerActivity.java');
+  assert.ok(activity.includes('speed_' + ' + id'));
+  assert.ok(activity.includes('applySavedSpeed(videoId)'));
+  assert.ok(activity.includes('putFloat("speed_" + videoId'));
+});
