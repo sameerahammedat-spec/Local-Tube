@@ -53,10 +53,18 @@ public class YouTubePlayerPlugin extends Plugin {
         android.content.SharedPreferences prefs = getContext().getSharedPreferences(
             "localtube_youtube_playback", android.content.Context.MODE_PRIVATE
         );
+        long positionMs = prefs.getLong("position_" + videoId, 0L);
+        long durationMs = prefs.getLong("duration_" + videoId, 0L);
+        boolean completed = prefs.getBoolean(
+            "completed_" + videoId,
+            durationMs > 0L && positionMs >= durationMs * 0.9
+        );
+        if (completed) positionMs = 0L;
+
         JSObject response = new JSObject();
-        response.put("positionSeconds", prefs.getLong("position_" + videoId, 0L) / 1000.0);
-        response.put("durationSeconds", prefs.getLong("duration_" + videoId, 0L) / 1000.0);
-        response.put("completed", prefs.getBoolean("completed_" + videoId, false));
+        response.put("positionSeconds", positionMs / 1000.0);
+        response.put("durationSeconds", durationMs / 1000.0);
+        response.put("completed", completed);
         call.resolve(response);
     }
 
