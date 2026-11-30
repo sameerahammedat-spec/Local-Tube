@@ -203,3 +203,13 @@ test('Electron CSP allows only the local file image source needed by generated p
   const html = read('../index.html');
   assert.ok(html.includes("img-src 'self' data: https: file:"));
 });
+
+
+test('desktop caches probed video metadata and reuses poster cache with bounded workers', () => {
+  const main = read('../electron/main.cjs');
+  const migrations = read('../electron/database-migrations.cjs');
+  assert.ok(main.includes('inspectDesktopVideo(video)'));
+  assert.ok(main.includes('media_duration_seconds = ?'));
+  assert.ok(main.includes('Math.min(2, rows.length)'));
+  assert.ok(migrations.includes("['media_duration_seconds', 'REAL DEFAULT 0']"));
+});
