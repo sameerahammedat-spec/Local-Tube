@@ -1,4 +1,4 @@
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 
 const RESOLUTIONS = Object.freeze({
@@ -47,15 +47,38 @@ function buildVideoFilter(options = {}) {
   return filters.join(',');
 }
 
+function detectHardwareEncoder() {
+  const result = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], {
+    encoding: 'utf8', windowsHide: true, timeout: 10_000
+  });
+  if (result.error || result.status !== 0) return 'libx264';
+  const output = String(result.stdout || '') + String(result.stderr || '');
+  if (/\\bh264_nvenc\\b/.test(output)) return 'h264_nvenc';
+  if (/\\bh264_qsv\\b/.test(output)) return 'h264_qsv';
+  if (/\\bh264_amf\\b/.test(output)) return 'h264_amf';
+  return 'libx264';
+}
+
 function buildFfmpegArgs(inputPath, outputPath, options = {}) {
   if (!inputPath || !outputPath || inputPath === outputPath) {
     throw new Error('A different output file is required; the original must remain untouched.');
+  }
+  const encoder = options.encoder || 'libx264';
+  let encoderArgs;
+  if (encoder === 'h264_nvenc') {
+    encoderArgs = ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '19', '-b:v', '0'];
+  } else if (encoder === 'h264_qsv') {
+    encoderArgs = ['-c:v', 'h264_qsv', '-preset', 'medium', '-global_quality', '23'];
+  } else if (encoder === 'h264_amf') {
+    encoderArgs = ['-c:v', 'h264_amf', '-quality', 'balanced', '-qp_i', '19', '-qp_p', '21'];
+  } else {
+    encoderArgs = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '19'];
   }
   return [
     '-hide_banner', '-y', '-i', inputPath,
     '-map', '0:v:0', '-map', '0:a?',
     '-vf', buildVideoFilter(options),
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '19',
+    ...encoderArgs,
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
     '-movflags', '+faststart',
     '-progress', 'pipe:1', '-nostats',
@@ -128,6 +151,7 @@ function extractThumbnail(inputPath, outputPath) {
 }
 
 function startEnhancement(inputPath, outputPath, options, durationSeconds, onProgress) {
+  const encoder = options.encoder || 'libx264';
   const args = buildFfmpegArgs(inputPath, outputPath, options);
   const child = spawn('ffmpeg', args, { windowsHide: true });
   let stderr = '';
@@ -159,7 +183,7 @@ function startEnhancement(inputPath, outputPath, options, durationSeconds, onPro
       } else reject(new Error(stderr.trim() || 'FFmpeg exited with code ' + code));
     });
   });
-  return { child, promise };
+  return { child, promise, encoder };
 }
 
 module.exports = {
@@ -168,6 +192,7 @@ module.exports = {
   buildVideoFilter,
   buildFfmpegArgs,
   estimateOutputSizeBytes,
+  detectHardwareEncoder,
   inspectMedia,
   extractThumbnail,
   startEnhancement
