@@ -123,7 +123,7 @@ test('Media3 service configures audio focus and CPU wake during local playback',
 test('native local player exposes seek, speed, aspect, A-B repeat, sleep timer and PiP', () => {
   const activity = read('../android/app/src/main/java/com/localtube/app/LocalPlayerActivity.java');
   const manifest = read('../android/app/src/main/AndroidManifest.xml');
-  for (const feature of ['SEEK_INTERVAL_MS', 'PlaybackParameters', 'RESIZE_MODE_ZOOM', 'setAbRepeat', 'showSleepTimer', 'enterPictureInPictureMode', 'toggleControlsLock', 'toggleGestures', 'gestures_enabled']) {
+  for (const feature of ['SEEK_INTERVAL_MS', 'PlaybackParameters', 'RESIZE_MODE_ZOOM', 'setAbRepeat', 'showSleepTimer', 'enterPictureInPictureMode', 'toggleControlsLock', 'toggleGestures', 'gestures_enabled', 'boostSpeedTemporarily', '5_000L']) {
     assert.ok(activity.includes(feature), `Missing player capability: ${feature}`);
   }
   assert.ok(manifest.includes('android:supportsPictureInPicture="true"'));
