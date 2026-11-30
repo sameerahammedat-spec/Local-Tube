@@ -19,7 +19,6 @@ function migrateDesktopDatabase(db) {
 
   const latestVersion = db.pragma('user_version', { simple: true });
   if (latestVersion < 3) {
-    const columns = db.pragma('table_info(videos)');
     const additions = [
       ['media_duration_seconds', 'REAL DEFAULT 0'],
       ['media_width', 'INTEGER DEFAULT 0'],
@@ -29,7 +28,8 @@ function migrateDesktopDatabase(db) {
       ['media_inspected', 'INTEGER DEFAULT 0']
     ];
     for (const [name, definition] of additions) {
-      if (!columns.some(column => column.name === name)) {
+      const currentColumns = db.pragma('table_info(videos)');
+      if (!currentColumns.some(column => column.name === name)) {
         db.exec('ALTER TABLE videos ADD COLUMN ' + name + ' ' + definition);
       }
     }
