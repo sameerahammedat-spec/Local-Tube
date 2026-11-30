@@ -1,0 +1,147 @@
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+
+const RESOLUTIONS = Object.freeze({
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '1440p': { width: 2560, height: 1440 },
+  '2160p': { width: 3840, height: 2160 }
+});
+
+function parseProbeMetadata(payload) {
+  const data = typeof payload === 'string' ? JSON.parse(payload) : payload;
+  const video = (data.streams || []).find(stream => stream.codec_type === 'video');
+  const audio = (data.streams || []).find(stream => stream.codec_type === 'audio');
+  if (!video) throw new Error('The selected file does not contain a readable video stream.');
+  const duration = Number(data.format?.duration || video.duration || 0);
+  const width = Number(video.width || 0);
+  const height = Number(video.height || 0);
+  const frameRateText = String(video.avg_frame_rate || video.r_frame_rate || '0/1');
+  const [numerator, denominator] = frameRateText.split('/').map(Number);
+  const frameRate = denominator > 0 ? numerator / denominator : 0;
+  return {
+    width, height, durationSeconds: Number.isFinite(duration) ? duration : 0,
+    frameRate: Number.isFinite(frameRate) ? frameRate : 0,
+    videoCodec: String(video.codec_name || 'unknown'),
+    audioCodec: String(audio?.codec_name || 'none'),
+    bitrate: Number(data.format?.bit_rate || video.bit_rate || 0),
+    sizeBytes: Number(data.format?.size || 0),
+    format: String(data.format?.format_name || 'unknown')
+  };
+}
+
+function buildVideoFilter(options = {}) {
+  const resolution = RESOLUTIONS[options.resolution || '1080p'];
+  if (!resolution) throw new Error('Choose a supported output resolution.');
+  const filters = [
+    'scale=' + resolution.width + ':' + resolution.height +
+      ':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos'
+  ];
+  if (options.denoise) filters.push('hqdn3d=1.5:1.5:6:6');
+  if (options.sharpen) filters.push('unsharp=5:5:0.6:3:3:0.0');
+  return filters.join(',');
+}
+
+function buildFfmpegArgs(inputPath, outputPath, options = {}) {
+  if (!inputPath || !outputPath || inputPath === outputPath) {
+    throw new Error('A different output file is required; the original must remain untouched.');
+  }
+  return [
+    '-hide_banner', '-y', '-i', inputPath,
+    '-map', '0:v:0', '-map', '0:a?',
+    '-vf', buildVideoFilter(options),
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '19',
+    '-pix_fmt', 'yuv420p', '-c:a', 'copy',
+    '-movflags', '+faststart',
+    '-progress', 'pipe:1', '-nostats',
+    outputPath
+  ];
+}
+
+function estimateOutputSizeBytes(metadata, options = {}) {
+  const resolution = RESOLUTIONS[options.resolution || '1080p'];
+  if (!resolution) throw new Error('Choose a supported output resolution.');
+  const seconds = Math.max(0, Number(metadata?.durationSeconds) || 0);
+  if (!seconds) return 0;
+  const sourcePixels = Math.max(1, Number(metadata.width) * Number(metadata.height));
+  const targetPixels = resolution.width * resolution.height;
+  const sourceBitrate = Math.max(500_000, Number(metadata.bitrate) || 2_000_000);
+  const scaledBitrate = Math.min(35_000_000, Math.max(1_500_000,
+    sourceBitrate * Math.sqrt(targetPixels / sourcePixels)));
+  // Planning estimate only; CRF encoding varies significantly by content.
+  return Math.ceil((scaledBitrate * seconds / 8) * 1.15);
+}
+
+function runCapture(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk.toString(); });
+    child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    child.once('error', error => {
+      if (error.code === 'ENOENT') {
+        reject(new Error(command + ' was not found. Install FFmpeg and add its bin folder to PATH.'));
+      } else reject(error);
+    });
+    child.once('close', code => {
+      if (code === 0) resolve(stdout);
+      else reject(new Error(stderr.trim() || command + ' exited with code ' + code));
+    });
+  });
+}
+
+async function inspectMedia(filePath) {
+  if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    throw new Error('The original video file is missing.');
+  }
+  const output = await runCapture('ffprobe', [
+    '-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath
+  ]);
+  return parseProbeMetadata(output);
+}
+
+function startEnhancement(inputPath, outputPath, options, durationSeconds, onProgress) {
+  const args = buildFfmpegArgs(inputPath, outputPath, options);
+  const child = spawn('ffmpeg', args, { windowsHide: true });
+  let stderr = '';
+  let pending = '';
+  child.stdout.on('data', chunk => {
+    pending += chunk.toString();
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop() || '';
+    const values = {};
+    for (const line of lines) {
+      const split = line.indexOf('=');
+      if (split > 0) values[line.slice(0, split)] = line.slice(split + 1);
+    }
+    const micros = Number(values.out_time_us || values.out_time_ms || 0);
+    if (durationSeconds > 0 && Number.isFinite(micros)) {
+      onProgress?.(Math.min(99, Math.max(0, micros / 1_000_000 / durationSeconds * 100)));
+    }
+  });
+  child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+  const promise = new Promise((resolve, reject) => {
+    child.once('error', error => {
+      if (error.code === 'ENOENT') reject(new Error('FFmpeg was not found. Install FFmpeg and add its bin folder to PATH.'));
+      else reject(error);
+    });
+    child.once('close', code => {
+      if (code === 0) {
+        onProgress?.(100);
+        resolve(outputPath);
+      } else reject(new Error(stderr.trim() || 'FFmpeg exited with code ' + code));
+    });
+  });
+  return { child, promise };
+}
+
+module.exports = {
+  RESOLUTIONS,
+  parseProbeMetadata,
+  buildVideoFilter,
+  buildFfmpegArgs,
+  estimateOutputSizeBytes,
+  inspectMedia,
+  startEnhancement
+};
