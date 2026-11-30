@@ -43,7 +43,8 @@ test('FFmpeg always writes to a different output and maps original audio without
   assert.ok(args.includes('enhanced.mp4'));
   assert.ok(args.includes('0:a?'));
   assert.ok(args.includes('libx264'));
-  assert.ok(args.includes('copy'));
+  assert.ok(args.includes('aac'));
+  assert.ok(args.includes('192k'));
   assert.throws(() => buildFfmpegArgs('same.mp4', 'same.mp4'), /original must remain untouched/);
 });
 
