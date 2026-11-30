@@ -193,6 +193,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
                             videoId = mediaItem.mediaId;
                             CharSequence mediaTitle = mediaItem.mediaMetadata.title;
                             if (mediaTitle != null) setTitle(mediaTitle);
+                            applySavedSpeed(videoId);
                         }
                         saveCheckpoint();
                     }
@@ -200,6 +201,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
 
                 controller.setMediaItems(mediaItems, queueIndex, Math.max(0L, resume));
                 controller.prepare();
+                applySavedSpeed(videoId);
                 controller.play();
                 controller.addListener(new Player.Listener() {
                     @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
@@ -270,6 +272,16 @@ public class LocalPlayerActivity extends AppCompatActivity {
         controller.seekTo(target);
     }
 
+    private void applySavedSpeed(String id) {
+        if (controller == null || id == null) return;
+        float speed = getSharedPreferences("localtube_player_settings", MODE_PRIVATE)
+            .getFloat("speed_" + id, 1f);
+        if (speed < 0.25f || speed > 3f) speed = 1f;
+        controller.setPlaybackParameters(new PlaybackParameters(speed));
+        TextView button = controlBar == null ? null : controlBar.findViewWithTag("speed");
+        if (button != null) button.setText(String.format(java.util.Locale.US, "%.2g×", speed));
+    }
+
     private void cycleSpeed() {
         if (controller == null) return;
         float current = controller.getPlaybackParameters().speed;
@@ -281,6 +293,8 @@ public class LocalPlayerActivity extends AppCompatActivity {
             }
         }
         controller.setPlaybackParameters(new PlaybackParameters(SPEEDS[next]));
+        getSharedPreferences("localtube_player_settings", MODE_PRIVATE).edit()
+            .putFloat("speed_" + videoId, SPEEDS[next]).apply();
         TextView button = controlBar.findViewWithTag("speed");
         if (button != null) button.setText(String.format(java.util.Locale.US, "%.2g×", SPEEDS[next]));
     }
