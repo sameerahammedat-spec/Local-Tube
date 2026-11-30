@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
 const { normalizeProgressPayload, getSafeResumePosition } = require('./playback-progress.cjs');
-const { inspectMedia, extractThumbnail, startEnhancement, estimateOutputSizeBytes } = require('./video-enhancement.cjs');
+const { inspectMedia, extractThumbnail, startEnhancement, estimateOutputSizeBytes, detectHardwareEncoder } = require('./video-enhancement.cjs');
 const { migrateDesktopDatabase } = require('./database-migrations.cjs');
 
 const dataDir = path.join(app.getPath('userData'), 'LocalTube');
@@ -780,6 +780,7 @@ ipcMain.handle('enhancement:inspect', async (_event, videoId) => {
     videoId: video.id,
     title: video.title,
     ...metadata,
+    preferredEncoder: detectHardwareEncoder(),
     estimates: {
       '720p': estimateOutputSizeBytes(metadata, { resolution: '720p' }),
       '1080p': estimateOutputSizeBytes(metadata, { resolution: '1080p' }),
@@ -826,21 +827,44 @@ ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
     safeBase + '.enhanced-' + resolution + '-' + Date.now() + '.mp4'
   );
 
-  const job = startEnhancement(
+  const onProgress = progress => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('enhancement:progress', { videoId, progress });
+    }
+  };
+  const enhancementOptions = {
+    resolution, denoise, sharpen,
+    portrait: metadata.height > metadata.width
+  };
+  let job = startEnhancement(
     video.file_path,
     outputPath,
-    { resolution, denoise, sharpen, portrait: metadata.height > metadata.width },
+    { ...enhancementOptions, encoder: detectHardwareEncoder() },
     metadata.durationSeconds,
-    progress => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('enhancement:progress', { videoId, progress });
-      }
-    }
+    onProgress
   );
+  job.cancelled = false;
   enhancementJobs.set(videoId, job);
 
   try {
-    await job.promise;
+    try {
+      await job.promise;
+    } catch (hardwareError) {
+      if (job.cancelled || job.encoder === 'libx264') throw hardwareError;
+      try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch {}
+      // A compiled hardware encoder may still lack a working driver/device.
+      // Retry with the reliable software encoder rather than failing the job.
+      job = startEnhancement(
+        video.file_path,
+        outputPath,
+        { ...enhancementOptions, encoder: 'libx264' },
+        metadata.durationSeconds,
+        onProgress
+      );
+      job.cancelled = false;
+      enhancementJobs.set(videoId, job);
+      await job.promise;
+    }
     const outputMetadata = await inspectMedia(outputPath);
     if (!outputMetadata.durationSeconds || outputMetadata.width < 2 || outputMetadata.height < 2) {
       throw new Error('The enhanced output failed media validation.');
@@ -875,6 +899,7 @@ ipcMain.handle('enhancement:cancel', (_event, videoId) => {
   const id = Number(videoId);
   const job = enhancementJobs.get(id);
   if (!job) return { cancelled: false };
+  job.cancelled = true;
   job.child.kill('SIGTERM');
   return { cancelled: true };
 });
