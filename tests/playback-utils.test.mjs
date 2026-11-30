@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   formatTimestamp,
   isPlaybackCompleted,
@@ -100,7 +101,7 @@ test('numeric legacy local titles display the actual filename from the media pat
 });
 
 test('local video tiles do not render device or YouTube source folder chips', () => {
-  const app = read('../src/main.jsx');
+  const app = readFileSync(new URL('../src/main.jsx', import.meta.url), 'utf8');
   const grid = app.slice(app.indexOf('function VideoGrid'), app.indexOf('createRoot('));
   assert.doesNotMatch(grid, /ON DEVICE|ON THIS DEVICE|source-chip/);
   assert.match(grid, /getDisplayVideoTitle\(video\)/);
