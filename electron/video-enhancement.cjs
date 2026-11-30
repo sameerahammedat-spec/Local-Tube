@@ -101,6 +101,27 @@ async function inspectMedia(filePath) {
   return parseProbeMetadata(output);
 }
 
+
+function extractThumbnail(inputPath, outputPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-ss', '1', '-i', inputPath,
+      '-frames:v', '1',
+      '-vf', 'scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos',
+      '-q:v', '3', outputPath
+    ], { windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk.toString(); });
+    child.once('error', error => reject(error));
+    child.once('close', code => {
+      if (code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+        resolve(outputPath);
+      } else reject(new Error(stderr.trim() || 'FFmpeg thumbnail extraction failed.'));
+    });
+  });
+}
+
 function startEnhancement(inputPath, outputPath, options, durationSeconds, onProgress) {
   const args = buildFfmpegArgs(inputPath, outputPath, options);
   const child = spawn('ffmpeg', args, { windowsHide: true });
@@ -143,5 +164,6 @@ module.exports = {
   buildFfmpegArgs,
   estimateOutputSizeBytes,
   inspectMedia,
+  extractThumbnail,
   startEnhancement
 };
