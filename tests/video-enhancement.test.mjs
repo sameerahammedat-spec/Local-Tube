@@ -37,7 +37,7 @@ test('Lanczos scaling preserves aspect ratio and only enables requested filters'
   assert.throws(() => buildVideoFilter({ resolution: '8k' }), /supported output resolution/);
 });
 
-test('FFmpeg always writes to a different output and maps original audio without re-encoding', () => {
+test('FFmpeg writes to a separate output and converts audio to AAC', () => {
   const args = buildFfmpegArgs('source.mp4', 'enhanced.mp4', { resolution: '1080p' });
   assert.ok(args.includes('source.mp4'));
   assert.ok(args.includes('enhanced.mp4'));
