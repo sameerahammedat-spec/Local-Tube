@@ -37,6 +37,8 @@ jobs:
           node --check electron/player-preload.cjs
           node --check electron/player.js
           node --check electron/playback-progress.cjs
+          node --check electron/video-enhancement.cjs
+          node --check electron/database-migrations.cjs
 
       - name: Run unit and contract tests
         run: npm test
