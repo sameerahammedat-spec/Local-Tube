@@ -1,6 +1,8 @@
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 
+let cachedHardwareEncoder = null;
+
 const RESOLUTIONS = Object.freeze({
   '720p': { width: 1280, height: 720 },
   '1080p': { width: 1920, height: 1080 },
@@ -48,15 +50,16 @@ function buildVideoFilter(options = {}) {
 }
 
 function detectHardwareEncoder() {
+  if (cachedHardwareEncoder) return cachedHardwareEncoder;
   const result = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], {
     encoding: 'utf8', windowsHide: true, timeout: 10_000
   });
-  if (result.error || result.status !== 0) return 'libx264';
+  if (result.error || result.status !== 0) return (cachedHardwareEncoder = 'libx264');
   const output = String(result.stdout || '') + String(result.stderr || '');
-  if (/\bh264_nvenc\b/.test(output)) return 'h264_nvenc';
-  if (/\bh264_qsv\b/.test(output)) return 'h264_qsv';
-  if (/\bh264_amf\b/.test(output)) return 'h264_amf';
-  return 'libx264';
+  if (/\bh264_nvenc\b/.test(output)) return (cachedHardwareEncoder = 'h264_nvenc');
+  if (/\bh264_qsv\b/.test(output)) return (cachedHardwareEncoder = 'h264_qsv');
+  if (/\bh264_amf\b/.test(output)) return (cachedHardwareEncoder = 'h264_amf');
+  return (cachedHardwareEncoder = 'libx264');
 }
 
 function buildFfmpegArgs(inputPath, outputPath, options = {}) {
