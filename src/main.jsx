@@ -311,6 +311,14 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    if (typeof api.onThumbnailUpdated !== 'function') return undefined;
+    const unsubscribe = api.onThumbnailUpdated(() => {
+      refresh().catch(error => console.warn('[LocalTube] Thumbnail refresh failed:', error));
+    });
+    return typeof unsubscribe === 'function' ? unsubscribe : undefined;
+  }, [page, query, bookmarksOnly, activeChannel]);
+
   // Load notes and tags whenever the selected video changes.
   // Mark notes as ready only after the correct video's content has loaded;
   // this prevents the previous video's text being autosaved to a new video.
