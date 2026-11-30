@@ -16,6 +16,25 @@ function migrateDesktopDatabase(db) {
     }
     db.pragma('user_version = 2');
   }
+
+  const latestVersion = db.pragma('user_version', { simple: true });
+  if (latestVersion < 3) {
+    const columns = db.pragma('table_info(videos)');
+    const additions = [
+      ['media_duration_seconds', 'REAL DEFAULT 0'],
+      ['media_width', 'INTEGER DEFAULT 0'],
+      ['media_height', 'INTEGER DEFAULT 0'],
+      ['media_bitrate', 'INTEGER DEFAULT 0'],
+      ['media_mime_type', "TEXT DEFAULT ''"],
+      ['media_inspected', 'INTEGER DEFAULT 0']
+    ];
+    for (const [name, definition] of additions) {
+      if (!columns.some(column => column.name === name)) {
+        db.exec('ALTER TABLE videos ADD COLUMN ' + name + ' ' + definition);
+      }
+    }
+    db.pragma('user_version = 3');
+  }
 }
 
 module.exports = { migrateDesktopDatabase };
