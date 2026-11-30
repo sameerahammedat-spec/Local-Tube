@@ -160,7 +160,7 @@ test('Android local playback supplies a bounded playlist for native previous and
   const plugin = read('../android/app/src/main/java/com/localtube/app/LocalPlayerPlugin.java');
   const activity = read('../android/app/src/main/java/com/localtube/app/LocalPlayerActivity.java');
   assert.ok(platform.includes('LIMIT 300'));
-  assert.ok(platform.includes('queue\n  }));'));
+  assert.ok(platform.includes('    resumePositionMs,\n    queue\n  }));');
   assert.ok(plugin.includes('putParcelableArrayListExtra("queue", queueItems)'));
   assert.ok(activity.includes('controller.setMediaItems(mediaItems, queueIndex'));
 });
