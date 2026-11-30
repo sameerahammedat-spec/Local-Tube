@@ -806,6 +806,10 @@ ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
   }
 
   const metadata = await inspectMedia(video.file_path);
+  const transfer = String(metadata.colorTransfer || '').toLowerCase();
+  if (transfer.includes('smpte2084') || transfer.includes('arib-std-b67')) {
+    throw new Error('HDR source detected. This FFmpeg preset is SDR-only; HDR tone mapping is not enabled, so the original was left untouched.');
+  }
   const estimate = estimateOutputSizeBytes(metadata, { resolution });
   const outputDirectory = path.join(dataDir, 'Enhanced');
   fs.mkdirSync(outputDirectory, { recursive: true });
