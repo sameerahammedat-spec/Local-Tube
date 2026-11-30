@@ -33,6 +33,14 @@ import { appendTimestamp, normalizeFocusSettings, filterVideosForFocus, shouldSh
 
 const api = createPlatformApi();
 
+function formatBytes(value) {
+  const bytes = Math.max(0, Number(value) || 0);
+  if (!bytes) return 'Unavailable';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return (bytes / Math.pow(1024, index)).toFixed(index > 1 ? 1 : 0) + ' ' + units[index];
+}
+
 function App() {
   const [page, setPage] = useState(window.localTube ? 'local' : 'home');
   const [history, setHistory] = useState([]);
@@ -59,6 +67,13 @@ function App() {
   const [playbackTime, setPlaybackTime] = useState(0);
   const [focusSettings, setFocusSettings] = useState({ enabled: true, hideYouTube: true, hideRecommendations: true, hideShorts: true });
   const [settingsReady, setSettingsReady] = useState(false);
+  const [showEnhancement, setShowEnhancement] = useState(false);
+  const [enhancementInfo, setEnhancementInfo] = useState(null);
+  const [enhancementResolution, setEnhancementResolution] = useState('1080p');
+  const [enhancementDenoise, setEnhancementDenoise] = useState(false);
+  const [enhancementSharpen, setEnhancementSharpen] = useState(true);
+  const [enhancementBusy, setEnhancementBusy] = useState(false);
+  const [enhancementProgress, setEnhancementProgress] = useState(0);
 
   // Open a video in the dedicated LocalTube player window.
   async function openVideo(video) {
@@ -238,6 +253,61 @@ function App() {
 
     return typeof unsubscribe === 'function' ? unsubscribe : undefined;
   }, []);
+
+  useEffect(() => {
+    if (typeof api.onEnhancementProgress !== 'function') return undefined;
+    const unsubscribe = api.onEnhancementProgress(payload => {
+      setEnhancementProgress(Math.max(0, Math.min(100, Number(payload?.progress) || 0)));
+    });
+    return typeof unsubscribe === 'function' ? unsubscribe : undefined;
+  }, []);
+
+  async function openEnhancement() {
+    if (!selected || !selected.isLocal || typeof api.inspectEnhancement !== 'function') return;
+    setShowEnhancement(true);
+    setEnhancementInfo(null);
+    setEnhancementProgress(0);
+    setEnhancementBusy(false);
+    try {
+      setEnhancementInfo(await api.inspectEnhancement(selected.id));
+    } catch (error) {
+      setMessage(error.message || 'Could not inspect this video. Ensure FFmpeg and FFprobe are installed.');
+    }
+  }
+
+  async function startVideoEnhancement() {
+    if (!selected || enhancementBusy) return;
+    setEnhancementBusy(true);
+    setEnhancementProgress(0);
+    try {
+      const result = await api.startEnhancement({
+        videoId: selected.id,
+        resolution: enhancementResolution,
+        denoise: enhancementDenoise,
+        sharpen: enhancementSharpen
+      });
+      if (!result?.success) throw new Error('The enhancement process did not complete.');
+      const rows = await api.listVideos({ type: 'local' });
+      setVideos(rows);
+      setSelected(result.video);
+      setShowEnhancement(false);
+      setMessage('Enhanced copy added to My Library. Your original video remains unchanged.');
+    } catch (error) {
+      setMessage(error.message || 'Video enhancement failed.');
+    } finally {
+      setEnhancementBusy(false);
+    }
+  }
+
+  async function cancelVideoEnhancement() {
+    if (!selected || !enhancementBusy) return;
+    try {
+      await api.cancelEnhancement(selected.id);
+      setMessage('Enhancement cancellation requested. The original video is untouched.');
+    } catch (error) {
+      setMessage(error.message || 'Could not cancel enhancement.');
+    }
+  }
 
   // Load notes and tags whenever the selected video changes.
   // Mark notes as ready only after the correct video's content has loaded;
@@ -906,6 +976,11 @@ function App() {
                   <Play size={16} />
                   Open player
                 </button>
+                {selected.isLocal && window.localTube && (
+                  <button className="subtle-btn compact" onClick={openEnhancement}>
+                    <Sparkles size={15} /> Enhance copy
+                  </button>
+                )}
               </div>
 
               <div className="player-frame premium-preview">
@@ -1018,6 +1093,41 @@ function App() {
           <span>SQLite · Separate local and channel libraries</span>
         </footer>
       </main>
+
+      {showEnhancement && (
+        <div className="modal-backdrop" onClick={() => !enhancementBusy && setShowEnhancement(false)}>
+          <div className="modal panel enhancement-modal" onClick={event => event.stopPropagation()}>
+            <div className="modal-head">
+              <div><span className="eyebrow">OPTIONAL DESKTOP PROCESSING</span><h2>Enhance local video</h2></div>
+              <button className="icon-btn" disabled={enhancementBusy} onClick={() => setShowEnhancement(false)}><X size={18} /></button>
+            </div>
+            <p className="hint">Creates a separate processed copy. Your source video and its existing library entry are never overwritten. FFmpeg and FFprobe must be installed and available on PATH.</p>
+            {enhancementInfo ? (
+              <>
+                <div className="enhancement-metadata">
+                  <div><span>ORIGINAL</span><strong>{enhancementInfo.width} × {enhancementInfo.height}</strong></div>
+                  <div><span>FRAME RATE</span><strong>{Number(enhancementInfo.frameRate || 0).toFixed(2)} fps</strong></div>
+                  <div><span>DURATION</span><strong>{Math.floor(enhancementInfo.durationSeconds / 60)}:{String(Math.floor(enhancementInfo.durationSeconds % 60)).padStart(2, '0')}</strong></div>
+                  <div><span>CODEC</span><strong>{enhancementInfo.videoCodec}</strong></div>
+                </div>
+                <label className="enhancement-field">OUTPUT RESOLUTION
+                  <select value={enhancementResolution} disabled={enhancementBusy} onChange={event => setEnhancementResolution(event.target.value)}>
+                    {['720p','1080p','1440p','2160p'].map(value => <option key={value} value={value}>{value === '2160p' ? '4K · 2160p' : value}</option>)}
+                  </select>
+                </label>
+                <label className="enhancement-toggle"><input type="checkbox" checked={enhancementDenoise} disabled={enhancementBusy} onChange={event => setEnhancementDenoise(event.target.checked)} /><span><strong>Denoise</strong><small>Apply a moderate FFmpeg hqdn3d filter.</small></span></label>
+                <label className="enhancement-toggle"><input type="checkbox" checked={enhancementSharpen} disabled={enhancementBusy} onChange={event => setEnhancementSharpen(event.target.checked)} /><span><strong>Sharpen</strong><small>Apply a restrained unsharp mask.</small></span></label>
+                <div className="enhancement-estimate"><span>Estimated output size</span><strong>{formatBytes(enhancementInfo.estimates?.[enhancementResolution] || 0)}</strong><small>Estimate only; actual CRF output varies with content. Check free disk space before processing.</small></div>
+                {enhancementBusy && <div className="enhancement-progress"><div><span>Processing</span><strong>{Math.round(enhancementProgress)}%</strong></div><span><i style={{width: enhancementProgress + '%'}} /></span></div>}
+                <div className="enhancement-actions">
+                  <button className="primary-btn" disabled={enhancementBusy} onClick={startVideoEnhancement}>{enhancementBusy ? 'Processing…' : 'Create enhanced copy'}</button>
+                  {enhancementBusy && <button className="outline-btn" onClick={cancelVideoEnhancement}>Cancel</button>}
+                </div>
+              </>
+            ) : <p className="hint">Inspecting the source video… If this takes a long time, check that FFprobe is installed.</p>}
+          </div>
+        </div>
+      )}
 
       {showSettings && (
         <div
