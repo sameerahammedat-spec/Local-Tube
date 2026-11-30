@@ -126,3 +126,10 @@ test('native local player exposes seek, speed, aspect, A-B repeat, sleep timer a
   }
   assert.ok(manifest.includes('android:supportsPictureInPicture="true"'));
 });
+
+
+test('desktop local imports preserve the original filename instead of rewriting punctuation', () => {
+  const main = read('../electron/main.cjs');
+  assert.ok(main.includes('path.basename(\n        filePath,\n        path.extname(filePath)\n      );'));
+  assert.ok(!main.includes(".replace(/[._-]+/g, ' ');"));
+});
