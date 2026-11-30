@@ -646,6 +646,7 @@ async function androidImportFiles() {
 
   for (const file of files) {
     let copiedPath = '';
+    let stored = false;
 
     try {
       if (!file.path) {
@@ -734,6 +735,7 @@ async function androidImportFiles() {
 
       if (changes > 0) {
         addedCount++;
+        stored = true;
       } else {
         skippedCount++;
       }
@@ -747,6 +749,14 @@ async function androidImportFiles() {
       errors.push(
         `${file.name || 'Video'}: ${getErrorMessage(error)}`
       );
+    } finally {
+      if (copiedPath && !stored) {
+        try {
+          await LocalMedia.deleteVideoCopy({ path: copiedPath });
+        } catch (cleanupError) {
+          console.warn('[LocalTube] Could not remove an unused imported copy:', cleanupError);
+        }
+      }
     }
   }
 
