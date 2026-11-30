@@ -50,6 +50,8 @@ public class LocalPlayerActivity extends AppCompatActivity {
 
     private PlayerView playerView;
     private View controlBar;
+    private TextView unlockButton;
+    private boolean controlsLocked = false;
     private ListenableFuture<MediaController> future;
     private MediaController controller;
     private GestureDetector gestureDetector;
@@ -135,6 +137,28 @@ public class LocalPlayerActivity extends AppCompatActivity {
         );
         controlsParams.topMargin = dp(16);
         root.addView(controlBar, controlsParams);
+
+        unlockButton = new TextView(this);
+        unlockButton.setText("UNLOCK");
+        unlockButton.setTextColor(0xFFF1F8FF);
+        unlockButton.setTextSize(11);
+        unlockButton.setGravity(Gravity.CENTER);
+        unlockButton.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable unlockBackground = new GradientDrawable();
+        unlockBackground.setColor(0xDD0B1725);
+        unlockBackground.setCornerRadius(dp(14));
+        unlockBackground.setStroke(dp(1), 0x887FC8F2);
+        unlockButton.setBackground(unlockBackground);
+        unlockButton.setVisibility(View.GONE);
+        FrameLayout.LayoutParams unlockParams = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.END
+        );
+        unlockParams.topMargin = dp(16);
+        unlockParams.rightMargin = dp(16);
+        root.addView(unlockButton, unlockParams);
+        unlockButton.setOnClickListener(view -> toggleControlsLock());
 
         setContentView(root);
         setTitle(title == null ? "LocalTube" : title);
@@ -239,6 +263,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         addControl(bar, "FIT", this::cycleAspect).setTag("aspect");
         addControl(bar, "A–B", this::setAbRepeat);
         addControl(bar, "SLEEP", this::showSleepTimer);
+        addControl(bar, "LOCK", this::toggleControlsLock);
         return bar;
     }
 
@@ -262,6 +287,14 @@ public class LocalPlayerActivity extends AppCompatActivity {
         parent.addView(control, params);
         control.setOnClickListener(view -> action.run());
         return control;
+    }
+
+    private void toggleControlsLock() {
+        controlsLocked = !controlsLocked;
+        if (playerView != null) playerView.setUseController(!controlsLocked);
+        if (controlBar != null) controlBar.setVisibility(controlsLocked ? View.GONE : View.VISIBLE);
+        if (unlockButton != null) unlockButton.setVisibility(controlsLocked ? View.VISIBLE : View.GONE);
+        Toast.makeText(this, controlsLocked ? "Player controls locked" : "Player controls unlocked", Toast.LENGTH_SHORT).show();
     }
 
     private void seekBy(long deltaMs) {
@@ -360,7 +393,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private void configureGestures() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDoubleTap(MotionEvent event) {
-                if (playerView == null) return false;
+                if (playerView == null || controlsLocked) return false;
                 seekBy(event.getX() < playerView.getWidth() / 2f
                     ? -SEEK_INTERVAL_MS : SEEK_INTERVAL_MS);
                 return true;
@@ -368,6 +401,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         });
 
         playerView.setOnTouchListener((view, event) -> {
+            if (controlsLocked) return false;
             gestureDetector.onTouchEvent(event);
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 touchDownX = event.getX();
@@ -453,7 +487,10 @@ public class LocalPlayerActivity extends AppCompatActivity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPictureInPicture = isInPictureInPictureMode;
         if (controlBar != null) {
-            controlBar.setVisibility(isInPictureInPictureMode ? View.GONE : View.VISIBLE);
+            controlBar.setVisibility(isInPictureInPictureMode || controlsLocked ? View.GONE : View.VISIBLE);
+        }
+        if (unlockButton != null) {
+            unlockButton.setVisibility(isInPictureInPictureMode || !controlsLocked ? View.GONE : View.VISIBLE);
         }
         if (playerView != null) {
             playerView.setUseController(!isInPictureInPictureMode);
