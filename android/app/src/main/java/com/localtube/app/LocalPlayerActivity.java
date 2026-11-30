@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -54,6 +55,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private TextView unlockButton;
     private boolean controlsLocked = false;
     private boolean gesturesEnabled = true;
+    private boolean forceLandscape = false;
     private ListenableFuture<MediaController> future;
     private MediaController controller;
     private GestureDetector gestureDetector;
@@ -265,7 +267,9 @@ public class LocalPlayerActivity extends AppCompatActivity {
         addControl(bar, "−10s", () -> seekBy(-SEEK_INTERVAL_MS));
         addControl(bar, "1.0×", this::cycleSpeed).setTag("speed");
         addControl(bar, "FIT", this::cycleAspect).setTag("aspect");
+        addControl(bar, "+1F", () -> seekBy(40L));
         addControl(bar, "A–B", this::setAbRepeat);
+        addControl(bar, "ROTATE", this::toggleOrientation);
         addControl(bar, "SLEEP", this::showSleepTimer);
         addControl(bar, "GESTURE", this::toggleGestures);
         addControl(bar, "LOCK", this::toggleControlsLock);
@@ -369,6 +373,13 @@ public class LocalPlayerActivity extends AppCompatActivity {
         playerView.setResizeMode(next);
         TextView button = controlBar.findViewWithTag("aspect");
         if (button != null) button.setText(label);
+    }
+
+    private void toggleOrientation() {
+        forceLandscape = !forceLandscape;
+        setRequestedOrientation(forceLandscape
+            ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            : ActivityInfo.SCREEN_ORIENTATION_SENSOR);
     }
 
     private void setAbRepeat() {
