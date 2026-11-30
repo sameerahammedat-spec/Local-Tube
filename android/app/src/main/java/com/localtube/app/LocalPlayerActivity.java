@@ -30,6 +30,8 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.C;
+import androidx.media3.ui.TrackSelectionDialogBuilder;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -273,6 +275,8 @@ public class LocalPlayerActivity extends AppCompatActivity {
         addControl(bar, "+1F", () -> seekBy(40L));
         addControl(bar, "A–B", this::setAbRepeat);
         addControl(bar, "ROTATE", this::toggleOrientation);
+        addControl(bar, "AUDIO", this::showAudioTracks);
+        addControl(bar, "SUBS", this::showSubtitleTracks);
         addControl(bar, "SLEEP", this::showSleepTimer);
         addControl(bar, "GESTURE", this::toggleGestures);
         addControl(bar, "LOCK", this::toggleControlsLock);
@@ -419,6 +423,18 @@ public class LocalPlayerActivity extends AppCompatActivity {
             handler.removeCallbacks(abRepeatRunnable);
             Toast.makeText(this, "A–B repeat cleared.", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void showAudioTracks() {
+        if (controller == null) return;
+        new TrackSelectionDialogBuilder(this, "Audio tracks", controller, C.TRACK_TYPE_AUDIO)
+            .build().show();
+    }
+
+    private void showSubtitleTracks() {
+        if (controller == null) return;
+        new TrackSelectionDialogBuilder(this, "Subtitles", controller, C.TRACK_TYPE_TEXT)
+            .build().show();
     }
 
     private void showSleepTimer() {
