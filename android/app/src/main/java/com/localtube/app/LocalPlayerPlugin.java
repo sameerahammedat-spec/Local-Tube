@@ -1,6 +1,7 @@
 package com.localtube.app;
 
 import android.content.Intent;
+import android.os.Bundle;
 import android.text.TextUtils;
 
 import androidx.activity.result.ActivityResult;
@@ -13,6 +14,8 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
+import java.util.ArrayList;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "LocalPlayer")
 public class LocalPlayerPlugin extends Plugin {
@@ -50,6 +53,41 @@ public class LocalPlayerPlugin extends Plugin {
             intent.putExtra("videoTitle", title);
             intent.putExtra("videoId", videoId);
             intent.putExtra("resumePositionMs", Math.max(0L, resumePositionMs));
+
+            // Build a native Media3 playlist so the PlayerView can expose real
+            // previous/next controls for the local library.
+            ArrayList<Bundle> queueItems = new ArrayList<>();
+            com.getcapacitor.JSArray queue = call.getArray("queue");
+            int selectedIndex = -1;
+            if (queue != null) {
+                for (int index = 0; index < queue.length(); index++) {
+                    JSONObject entry = queue.getJSONObject(index);
+                    String entryPath = entry.optString("path", "");
+                    String entryId = entry.optString("videoId", "");
+                    File entryFile = new File(entryPath);
+                    if (entryId.isEmpty() || !entryFile.isFile() || !entryFile.canRead()) {
+                        continue;
+                    }
+                    Bundle item = new Bundle();
+                    item.putString("path", entryFile.getAbsolutePath());
+                    item.putString("title", entry.optString("title", "LocalTube"));
+                    item.putString("videoId", entryId);
+                    if (videoId.equals(entryId)) selectedIndex = queueItems.size();
+                    queueItems.add(item);
+                    if (queueItems.size() >= 300) break;
+                }
+            }
+            if (queueItems.isEmpty()) {
+                Bundle item = new Bundle();
+                item.putString("path", videoFile.getAbsolutePath());
+                item.putString("title", title);
+                item.putString("videoId", videoId);
+                queueItems.add(item);
+                selectedIndex = 0;
+            }
+            if (selectedIndex < 0) selectedIndex = 0;
+            intent.putParcelableArrayListExtra("queue", queueItems);
+            intent.putExtra("queueIndex", selectedIndex);
 
             startActivityForResult(call, intent, "handlePlayerResult");
         } catch (Exception error) {
