@@ -1043,11 +1043,24 @@ async function androidOpenPlayer(videoId) {
     const saved = historyResult.values?.[0];
     const savedPosition = Math.max(0, asNumber(saved?.position_seconds));
     const savedDuration = Math.max(0, asNumber(saved?.duration_seconds));
-    const resumePositionSeconds =
-      saved && !Boolean(saved.completed) && savedDuration > 0 &&
-      savedPosition < savedDuration
-        ? savedPosition
-        : 0;
+
+    // Recover a native checkpoint first: it survives process death even if
+    // the Activity never had a chance to return its final playback result.
+    let checkpoint = null;
+    try {
+      checkpoint = await YouTubePlayer.getCheckpoint({ videoId: video.youtube_id });
+    } catch (error) {
+      console.warn('[LocalTube] Could not recover YouTube checkpoint:', error);
+    }
+    const checkpointPosition = Math.max(0, asNumber(checkpoint?.positionSeconds));
+    const checkpointDuration = Math.max(0, asNumber(checkpoint?.durationSeconds));
+    const checkpointValid = checkpoint && !checkpoint.completed &&
+      checkpointDuration > 0 && checkpointPosition < checkpointDuration;
+    const historyValid = saved && !Boolean(saved.completed) &&
+      savedDuration > 0 && savedPosition < savedDuration;
+    const resumePositionSeconds = checkpointValid
+      ? checkpointPosition
+      : historyValid ? savedPosition : 0;
 
     const playbackResult = await YouTubePlayer.play({
       videoId: video.youtube_id,
@@ -1065,6 +1078,11 @@ if (
     positionSeconds: playbackResult.positionSeconds || 0,
     durationSeconds: playbackResult.durationSeconds || 0
   });
+  try {
+    await YouTubePlayer.clearCheckpoint({ videoId: video.youtube_id });
+  } catch (error) {
+    console.warn('[LocalTube] Could not clear YouTube checkpoint:', error);
+  }
 }
 
 return playbackResult;
