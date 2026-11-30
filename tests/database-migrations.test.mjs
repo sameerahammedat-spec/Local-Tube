@@ -11,7 +11,7 @@ test('legacy desktop database migration preserves rows and builds FTS index', ()
   const db = {
     exec: sql => sqlite.exec(sql),
     pragma: (sql, options = {}) => {
-      if (sql === 'user_version = 1' || sql === 'user_version = 2') {
+      if (sql === 'user_version = 1' || sql === 'user_version = 2' || sql === 'user_version = 3') {
         sqlite.exec('PRAGMA ' + sql);
         return undefined;
       }
