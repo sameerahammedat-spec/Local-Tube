@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -268,7 +269,14 @@ public class LocalPlayerActivity extends AppCompatActivity {
         addControl(bar, "SLEEP", this::showSleepTimer);
         addControl(bar, "GESTURE", this::toggleGestures);
         addControl(bar, "LOCK", this::toggleControlsLock);
-        return bar;
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setFillViewport(false);
+        scroller.addView(bar, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        return scroller;
     }
 
     private TextView addControl(LinearLayout parent, String label, Runnable action) {
