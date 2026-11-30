@@ -1253,9 +1253,10 @@ return playbackResult;
   }
 
   try {
-    await LocalPlayer.clearCheckpoint({
-      videoId: id
-    });
+    await LocalPlayer.clearCheckpoint({ videoId: id });
+    if (playbackResult?.videoId && String(playbackResult.videoId) !== id) {
+      await LocalPlayer.clearCheckpoint({ videoId: String(playbackResult.videoId) });
+    }
   } catch (error) {
     console.warn(
       '[LocalTube] Could not clear playback checkpoint:',
