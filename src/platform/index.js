@@ -124,6 +124,20 @@ async function getAndroidDb() {
         );
       }
 
+      const mediaColumns = [
+        ['media_duration_seconds', 'REAL DEFAULT 0'],
+        ['media_width', 'INTEGER DEFAULT 0'],
+        ['media_height', 'INTEGER DEFAULT 0'],
+        ['media_bitrate', 'INTEGER DEFAULT 0'],
+        ['media_mime_type', "TEXT DEFAULT ''"]
+      ];
+      for (const [name, definition] of mediaColumns) {
+        const current = await db.query('PRAGMA table_info(videos)');
+        if (!(current.values || []).some(column => column.name === name)) {
+          await db.execute('ALTER TABLE videos ADD COLUMN ' + name + ' ' + definition);
+        }
+      }
+
       // Create indexes only AFTER tables and migration exist.
       // Older databases may already contain duplicate catalogue entries.
       // Rebuild lookup indexes as non-unique so an upgrade never fails or
@@ -168,7 +182,7 @@ function mapVideo(row) {
     bookmarked: Boolean(row.bookmarked),
     fileExists: false,
     progressSeconds: asNumber(row.position_seconds),
-    durationSeconds: asNumber(row.duration_seconds),
+    durationSeconds: asNumber(row.media_duration_seconds || row.duration_seconds),
     completed: Boolean(row.completed)
   };
 }
@@ -189,6 +203,24 @@ async function enrichVideos(rows) {
       });
 
       video.fileExists = Boolean(result?.exists);
+
+      // Inspect metadata once per imported file and cache it in SQLite.
+      if (video.fileExists && !Number(video.media_duration_seconds)) {
+        try {
+          const metadata = await LocalMedia.inspectVideo({ path: video.file_path });
+          video.media_duration_seconds = Math.max(0, Number(metadata.durationMs) || 0) / 1000;
+          video.media_width = Math.max(0, Number(metadata.width) || 0);
+          video.media_height = Math.max(0, Number(metadata.height) || 0);
+          video.media_bitrate = Math.max(0, Number(metadata.bitrate) || 0);
+          video.media_mime_type = String(metadata.mimeType || '');
+          await (await getAndroidDb()).run(
+            'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ? WHERE id = ?',
+            [video.media_duration_seconds, video.media_width, video.media_height, video.media_bitrate, video.media_mime_type, Number(video.id)]
+          );
+        } catch (metadataError) {
+          console.warn('[LocalTube] Video metadata inspection skipped:', video.title, metadataError);
+        }
+      }
 
       // Older imports do not have a poster yet. Generate one on demand
       // and persist its WebView-safe URL so later library loads are instant.
