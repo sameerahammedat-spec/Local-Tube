@@ -9,7 +9,7 @@ import {
 
 const probe = {
   streams: [
-    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30000/1001', bit_rate: '4000000' },
+    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30000/1001', bit_rate: '4000000', color_transfer: 'bt709', color_primaries: 'bt709', color_space: 'bt709' },
     { codec_type: 'audio', codec_name: 'aac' }
   ],
   format: { duration: '120', size: '60000000', bit_rate: '4200000', format_name: 'mov,mp4' }
@@ -23,6 +23,7 @@ test('probe metadata extracts resolution, duration, frame rate and codecs', () =
   assert.ok(Math.abs(result.frameRate - 29.97) < 0.02);
   assert.equal(result.videoCodec, 'h264');
   assert.equal(result.audioCodec, 'aac');
+  assert.equal(result.colorTransfer, 'bt709');
 });
 
 test('probe metadata rejects files without a video stream', () => {
