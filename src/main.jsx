@@ -1145,6 +1145,7 @@ function App() {
                   <div><span>FRAME RATE</span><strong>{Number(enhancementInfo.frameRate || 0).toFixed(2)} fps</strong></div>
                   <div><span>DURATION</span><strong>{Math.floor(enhancementInfo.durationSeconds / 60)}:{String(Math.floor(enhancementInfo.durationSeconds % 60)).padStart(2, '0')}</strong></div>
                   <div><span>CODEC</span><strong>{enhancementInfo.videoCodec}</strong></div>
+                  <div><span>ENCODER</span><strong>{enhancementInfo.preferredEncoder || 'libx264'}</strong></div>
                 </div>
                 <label className="enhancement-field">OUTPUT RESOLUTION
                   <select value={enhancementResolution} disabled={enhancementBusy} onChange={event => setEnhancementResolution(event.target.value)}>
