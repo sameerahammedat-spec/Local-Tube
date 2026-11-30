@@ -153,3 +153,14 @@ test('Android enhancement lineage migration is additive', () => {
   const platform = read('../src/platform/index.js');
   assert.ok(platform.includes('ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER'));
 });
+
+
+test('Android local playback supplies a bounded playlist for native previous and next controls', () => {
+  const platform = read('../src/platform/index.js');
+  const plugin = read('../android/app/src/main/java/com/localtube/app/LocalPlayerPlugin.java');
+  const activity = read('../android/app/src/main/java/com/localtube/app/LocalPlayerActivity.java');
+  assert.ok(platform.includes('LIMIT 300'));
+  assert.ok(platform.includes('queue\n  }));'));
+  assert.ok(plugin.includes('putParcelableArrayListExtra("queue", queueItems)'));
+  assert.ok(activity.includes('controller.setMediaItems(mediaItems, queueIndex'));
+});
