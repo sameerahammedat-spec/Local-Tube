@@ -81,8 +81,11 @@ export function getDisplayVideoTitle(video = {}) {
     if (withoutExtension) return withoutExtension.replace(/_/g, ' ');
   }
 
-  if (title) return title;
   const channel = String(video.channel_title || '').trim();
+  // Older YouTube catalogue rows may contain the numeric database ID as title.
+  // Prefer the channel name rather than showing an internal-looking identifier.
+  if (!isLocal && /^\d{6,}$/.test(title) && channel) return channel;
+  if (title) return title;
   if (channel) return channel;
   return isLocal ? 'Untitled local video' : 'YouTube video';
 }
