@@ -92,6 +92,7 @@ public class LocalPlaybackService extends MediaSessionService {
             .edit()
             .putLong("position_" + id, safePosition)
             .putLong("duration_" + id, duration)
+            .putBoolean("completed_" + id, PlaybackProgress.isCompleted(position, duration))
             .apply();
     }
 
