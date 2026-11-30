@@ -271,6 +271,7 @@ function App() {
     try {
       setEnhancementInfo(await api.inspectEnhancement(selected.id));
     } catch (error) {
+      setShowEnhancement(false);
       setMessage(error.message || 'Could not inspect this video. Ensure FFmpeg and FFprobe are installed.');
     }
   }
