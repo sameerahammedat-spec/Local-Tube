@@ -268,7 +268,7 @@ function App() {
     if (typeof api.onEnhancementProgress !== 'function') return undefined;
     const unsubscribe = api.onEnhancementProgress(payload => {
       setEnhancementProgress(Math.max(0, Math.min(100, Number(payload?.progress) || 0)));
-      setEnhancementEta(Number.isFinite(Number(payload?.etaSeconds)) ? Number(payload.etaSeconds) : null);
+      setEnhancementEta(payload?.etaSeconds == null ? null : (Number.isFinite(Number(payload.etaSeconds)) ? Number(payload.etaSeconds) : null));
     });
     return typeof unsubscribe === 'function' ? unsubscribe : undefined;
   }, []);
