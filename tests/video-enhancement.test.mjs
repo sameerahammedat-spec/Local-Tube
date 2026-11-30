@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseProbeMetadata,
+  buildVideoFilter,
+  buildFfmpegArgs,
+  estimateOutputSizeBytes
+} from '../electron/video-enhancement.cjs';
+
+const probe = {
+  streams: [
+    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30000/1001', bit_rate: '4000000' },
+    { codec_type: 'audio', codec_name: 'aac' }
+  ],
+  format: { duration: '120', size: '60000000', bit_rate: '4200000', format_name: 'mov,mp4' }
+};
+
+test('probe metadata extracts resolution, duration, frame rate and codecs', () => {
+  const result = parseProbeMetadata(probe);
+  assert.equal(result.width, 1920);
+  assert.equal(result.height, 1080);
+  assert.equal(result.durationSeconds, 120);
+  assert.ok(Math.abs(result.frameRate - 29.97) < 0.02);
+  assert.equal(result.videoCodec, 'h264');
+  assert.equal(result.audioCodec, 'aac');
+});
+
+test('probe metadata rejects files without a video stream', () => {
+  assert.throws(() => parseProbeMetadata({ streams: [] }), /video stream/);
+});
+
+test('Lanczos scaling preserves aspect ratio and only enables requested filters', () => {
+  assert.equal(
+    buildVideoFilter({ resolution: '2160p', denoise: true, sharpen: true }),
+    'scale=3840:2160:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,hqdn3d=1.5:1.5:6:6,unsharp=5:5:0.6:3:3:0.0'
+  );
+  assert.throws(() => buildVideoFilter({ resolution: '8k' }), /supported output resolution/);
+});
+
+test('FFmpeg always writes to a different output and maps original audio without re-encoding', () => {
+  const args = buildFfmpegArgs('source.mp4', 'enhanced.mp4', { resolution: '1080p' });
+  assert.ok(args.includes('source.mp4'));
+  assert.ok(args.includes('enhanced.mp4'));
+  assert.ok(args.includes('0:a?'));
+  assert.ok(args.includes('libx264'));
+  assert.ok(args.includes('copy'));
+  assert.throws(() => buildFfmpegArgs('same.mp4', 'same.mp4'), /original must remain untouched/);
+});
+
+test('output size estimate is positive and increases with duration', () => {
+  const short = estimateOutputSizeBytes({ width: 1280, height: 720, durationSeconds: 60, bitrate: 2000000 }, { resolution: '2160p' });
+  const long = estimateOutputSizeBytes({ width: 1280, height: 720, durationSeconds: 120, bitrate: 2000000 }, { resolution: '2160p' });
+  assert.ok(short > 0);
+  assert.equal(long, short * 2);
+});
