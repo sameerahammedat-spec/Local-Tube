@@ -46,6 +46,33 @@ jobs:
       - name: Build renderer
         run: npm run build
 
+
+  desktop-windows:
+    name: Windows Electron production installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Windows installer
+        run: npm run dist
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalTube-windows-installer
+          path: release/LocalTube-Setup-*.exe
+          if-no-files-found: error
+
   android:
     name: Android unit tests and debug APK
     runs-on: ubuntu-latest
