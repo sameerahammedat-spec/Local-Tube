@@ -109,16 +109,13 @@ function getDb() {
     END;
   `);
 
-// Rebuild only for a legacy database with videos but an empty FTS index.
-// Avoid scanning the complete library on every application launch.
-const indexedVideoCount = db.prepare(
-  'SELECT COUNT(*) AS count FROM video_search'
-).get().count;
-const sourceVideoCount = db.prepare(
-  'SELECT COUNT(*) AS count FROM videos'
-).get().count;
-if (sourceVideoCount > 0 && indexedVideoCount === 0) {
+// One-time, versioned migration for legacy databases created before FTS
+// indexing was initialized. External-content FTS tables mirror the source
+// row count even when their index is empty, so COUNT(*) is not a valid test.
+const schemaVersion = db.pragma('user_version', { simple: true });
+if (schemaVersion < 1) {
   db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
+  db.pragma('user_version = 1');
 }
 
   return db;
