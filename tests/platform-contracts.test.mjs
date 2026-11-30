@@ -196,3 +196,9 @@ test('local player remembers playback speed per video', () => {
   assert.ok(activity.includes('applySavedSpeed(videoId)'));
   assert.ok(activity.includes('putFloat("speed_" + videoId'));
 });
+
+
+test('Electron CSP allows only the local file image source needed by generated poster cache', () => {
+  const html = read('../index.html');
+  assert.ok(html.includes("img-src 'self' data: https: file:"));
+});
