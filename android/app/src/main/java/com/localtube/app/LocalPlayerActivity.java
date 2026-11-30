@@ -62,6 +62,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private long pointB = -1L;
     private long sleepTimerMs = 0L;
     private float brightness = -1f;
+    private int aspectMode = AspectRatioFrameLayout.RESIZE_MODE_FIT;
     private float touchDownX;
     private float touchDownY;
 
@@ -246,10 +247,9 @@ public class LocalPlayerActivity extends AppCompatActivity {
 
     private void cycleAspect() {
         if (playerView == null) return;
-        int mode = playerView.getResizeMode();
         int next;
         String label;
-        if (mode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
+        if (aspectMode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
             next = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
             label = "CROP";
         } else if (mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
@@ -259,6 +259,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
             next = AspectRatioFrameLayout.RESIZE_MODE_FIT;
             label = "FIT";
         }
+        aspectMode = next;
         playerView.setResizeMode(next);
         TextView button = controlBar.findViewWithTag("aspect");
         if (button != null) button.setText(label);
