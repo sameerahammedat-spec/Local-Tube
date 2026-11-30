@@ -1,10 +1,11 @@
 ﻿const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
 const { normalizeProgressPayload, getSafeResumePosition } = require('./playback-progress.cjs');
-const { inspectMedia, startEnhancement, estimateOutputSizeBytes } = require('./video-enhancement.cjs');
+const { inspectMedia, extractThumbnail, startEnhancement, estimateOutputSizeBytes } = require('./video-enhancement.cjs');
 const { migrateDesktopDatabase } = require('./database-migrations.cjs');
 
 const dataDir = path.join(app.getPath('userData'), 'LocalTube');
@@ -12,6 +13,7 @@ const dataDir = path.join(app.getPath('userData'), 'LocalTube');
 let db;
 let mainWindow;
 const enhancementJobs = new Map();
+let thumbnailEngineUnavailable = false;
 
 function getDb() {
   if (db) return db;
@@ -115,6 +117,58 @@ function getDb() {
 migrateDesktopDatabase(db);
 
   return db;
+}
+
+
+async function generateDesktopThumbnail(video) {
+  if (thumbnailEngineUnavailable || !video?.file_path || !fs.existsSync(video.file_path)) return;
+  const stat = fs.statSync(video.file_path);
+  const key = crypto.createHash('sha256')
+    .update(video.file_path + ':' + stat.size + ':' + stat.mtimeMs)
+    .digest('hex');
+  const directory = path.join(dataDir, 'Thumbnails');
+  fs.mkdirSync(directory, { recursive: true });
+  const outputPath = path.join(directory, key + '.jpg');
+
+  try {
+    if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+      await extractThumbnail(video.file_path, outputPath);
+    }
+    const thumbnailUrl = pathToFileURL(outputPath).href;
+    getDb().prepare('UPDATE videos SET thumbnail_url = ? WHERE id = ?')
+      .run(thumbnailUrl, Number(video.id));
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('library:thumbnailUpdated', { videoId: Number(video.id) });
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') thumbnailEngineUnavailable = true;
+    console.warn('[LocalTube] Desktop thumbnail extraction skipped:', video.title || video.id, error.message);
+  }
+}
+
+async function scheduleDesktopThumbnails(videos) {
+  const rows = (videos || []).filter(video => video.file_path);
+  let index = 0;
+  const worker = async () => {
+    while (index < rows.length && !thumbnailEngineUnavailable) {
+      const video = rows[index++];
+      await generateDesktopThumbnail(video);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, rows.length) }, worker));
+}
+
+function scheduleMissingDesktopThumbnails() {
+  try {
+    const rows = getDb().prepare(
+      `SELECT id, title, file_path FROM videos
+       WHERE file_path <> '' AND (thumbnail_url IS NULL OR thumbnail_url = '')
+       ORDER BY created_at DESC, id DESC LIMIT 300`
+    ).all();
+    void scheduleDesktopThumbnails(rows);
+  } catch (error) {
+    console.warn('[LocalTube] Could not schedule desktop thumbnails:', error);
+  }
 }
 
 function mapVideo(row) {
@@ -240,6 +294,8 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  scheduleMissingDesktopThumbnails();
 
   mainWindow.webContents.setWindowOpenHandler(() => ({
     action: 'deny'
@@ -409,6 +465,12 @@ ipcMain.handle('library:importFiles', async () => {
   });
 
   const summary = transaction(result.filePaths);
+  const importedRows = getDb().prepare(
+    `SELECT id, title, file_path FROM videos
+     WHERE file_path IN (${result.filePaths.map(() => '?').join(',')})
+       AND (thumbnail_url IS NULL OR thumbnail_url = '')`
+  ).all(...result.filePaths);
+  void scheduleDesktopThumbnails(importedRows);
 
   return {
     ...summary,
