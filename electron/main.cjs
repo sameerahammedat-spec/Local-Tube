@@ -825,7 +825,7 @@ ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
   const job = startEnhancement(
     video.file_path,
     outputPath,
-    { resolution, denoise, sharpen },
+    { resolution, denoise, sharpen, portrait: metadata.height > metadata.width },
     metadata.durationSeconds,
     progress => {
       if (mainWindow && !mainWindow.isDestroyed()) {
