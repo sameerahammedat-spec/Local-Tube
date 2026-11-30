@@ -109,9 +109,17 @@ function getDb() {
     END;
   `);
 
-// Rebuild the FTS index once when the app starts.
-// This indexes existing videos without deleting them.
-db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
+// Rebuild only for a legacy database with videos but an empty FTS index.
+// Avoid scanning the complete library on every application launch.
+const indexedVideoCount = db.prepare(
+  'SELECT COUNT(*) AS count FROM video_search'
+).get().count;
+const sourceVideoCount = db.prepare(
+  'SELECT COUNT(*) AS count FROM videos'
+).get().count;
+if (sourceVideoCount > 0 && indexedVideoCount === 0) {
+  db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
+}
 
   return db;
 }
