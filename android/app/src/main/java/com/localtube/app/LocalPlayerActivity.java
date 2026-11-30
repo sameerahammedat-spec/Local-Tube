@@ -52,6 +52,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private View controlBar;
     private TextView unlockButton;
     private boolean controlsLocked = false;
+    private boolean gesturesEnabled = true;
     private ListenableFuture<MediaController> future;
     private MediaController controller;
     private GestureDetector gestureDetector;
@@ -96,6 +97,8 @@ public class LocalPlayerActivity extends AppCompatActivity {
         String title = getIntent().getStringExtra("videoTitle");
         videoId = getIntent().getStringExtra("videoId");
         long resume = getIntent().getLongExtra("resumePositionMs", 0L);
+        gesturesEnabled = getSharedPreferences("localtube_player_settings", MODE_PRIVATE)
+            .getBoolean("gestures_enabled", true);
 
         if (path == null || path.trim().isEmpty() || videoId == null) {
             setResult(RESULT_CANCELED);
@@ -263,6 +266,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         addControl(bar, "FIT", this::cycleAspect).setTag("aspect");
         addControl(bar, "A–B", this::setAbRepeat);
         addControl(bar, "SLEEP", this::showSleepTimer);
+        addControl(bar, "GESTURE", this::toggleGestures);
         addControl(bar, "LOCK", this::toggleControlsLock);
         return bar;
     }
@@ -287,6 +291,13 @@ public class LocalPlayerActivity extends AppCompatActivity {
         parent.addView(control, params);
         control.setOnClickListener(view -> action.run());
         return control;
+    }
+
+    private void toggleGestures() {
+        gesturesEnabled = !gesturesEnabled;
+        getSharedPreferences("localtube_player_settings", MODE_PRIVATE).edit()
+            .putBoolean("gestures_enabled", gesturesEnabled).apply();
+        Toast.makeText(this, gesturesEnabled ? "Player gestures enabled" : "Player gestures disabled", Toast.LENGTH_SHORT).show();
     }
 
     private void toggleControlsLock() {
@@ -393,7 +404,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
     private void configureGestures() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDoubleTap(MotionEvent event) {
-                if (playerView == null || controlsLocked) return false;
+                if (playerView == null || controlsLocked || !gesturesEnabled) return false;
                 seekBy(event.getX() < playerView.getWidth() / 2f
                     ? -SEEK_INTERVAL_MS : SEEK_INTERVAL_MS);
                 return true;
@@ -401,7 +412,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         });
 
         playerView.setOnTouchListener((view, event) -> {
-            if (controlsLocked) return false;
+            if (controlsLocked || !gesturesEnabled) return false;
             gestureDetector.onTouchEvent(event);
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 touchDownX = event.getX();
