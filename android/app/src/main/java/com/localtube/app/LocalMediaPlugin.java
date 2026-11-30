@@ -173,6 +173,45 @@ public class LocalMediaPlugin extends Plugin {
         }
     }
     @PluginMethod
+    public void inspectVideo(PluginCall call) {
+        String sourcePath = call.getString("path");
+        if (sourcePath == null || sourcePath.trim().isEmpty()) {
+            call.reject("A local video path is required.");
+            return;
+        }
+        File source = new File(sourcePath);
+        if (!source.isFile() || !source.canRead()) {
+            call.reject("The local video file is not readable.");
+            return;
+        }
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(source.getAbsolutePath());
+            JSObject response = new JSObject();
+            response.put("durationMs", parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)));
+            response.put("width", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)));
+            response.put("height", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)));
+            response.put("bitrate", parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)));
+            response.put("mimeType", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
+            response.put("rotation", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)));
+            response.put("fileSize", source.length());
+            call.resolve(response);
+        } catch (Exception error) {
+            call.reject("Could not inspect video metadata: " + error.getMessage(), error);
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private long parseLong(String value) {
+        try { return Long.parseLong(value); } catch (Exception ignored) { return 0L; }
+    }
+
+    private int parseInt(String value) {
+        try { return Integer.parseInt(value); } catch (Exception ignored) { return 0; }
+    }
+
+    @PluginMethod
     public void createThumbnail(PluginCall call) {
         String sourcePath = call.getString("path");
 
