@@ -93,9 +93,11 @@ test('native cleanup only deletes managed files in the private video directory',
 
 test('desktop FTS index rebuild is not performed on every startup', () => {
   const main = read('../electron/main.cjs');
-  assert.ok(main.includes("db.pragma('user_version', { simple: true })"));
-  assert.ok(main.includes('if (schemaVersion < 1)'));
-  assert.ok(main.includes("db.pragma('user_version = 1')"));
+  const migrations = read('../electron/database-migrations.cjs');
+  assert.ok(main.includes('migrateDesktopDatabase(db)'));
+  assert.ok(migrations.includes("db.pragma('user_version', { simple: true })"));
+  assert.ok(migrations.includes('if (initialVersion < 1)'));
+  assert.ok(migrations.includes("db.pragma('user_version = 2')"));
 });
 
 
