@@ -108,6 +108,7 @@ test('YouTube progress is checkpointed natively and can be recovered after proce
   assert.ok(activity.includes('persistCheckpointLocked()'));
   assert.ok(activity.includes('localtube_youtube_playback'));
   assert.ok(plugin.includes('public void getCheckpoint(PluginCall call)'));
+  assert.ok(plugin.includes('durationMs > 0L && positionMs >= durationMs * 0.9'));
   assert.ok(platform.includes('YouTubePlayer.getCheckpoint'));
   assert.ok(platform.includes('YouTubePlayer.clearCheckpoint'));
 });
