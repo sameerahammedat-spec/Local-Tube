@@ -51,6 +51,7 @@ function App() {
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState('');
   const [bookmarksOnly, setBookmarksOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('recent');
 
   const [channelUrl, setChannelUrl] = useState('');
   const [apiKey, setApiKey] = useState(
@@ -548,6 +549,22 @@ function App() {
   );
 
   const visibleVideos = filterVideosForFocus(videos, focusSettings);
+  const sortedVisibleVideos = useMemo(() => {
+    const rows = [...visibleVideos];
+    if (sortBy === 'name-asc') {
+      rows.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' }));
+    } else if (sortBy === 'name-desc') {
+      rows.sort((a, b) => String(b.title || '').localeCompare(String(a.title || ''), undefined, { sensitivity: 'base' }));
+    } else if (sortBy === 'duration') {
+      rows.sort((a, b) =>
+        Number(b.media_duration_seconds || b.durationSeconds || b.duration_seconds || 0) -
+        Number(a.media_duration_seconds || a.durationSeconds || a.duration_seconds || 0)
+      );
+    } else {
+      rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    }
+    return rows;
+  }, [visibleVideos, sortBy]);
   const visibleHistory = filterVideosForFocus(history, focusSettings);
   const visibleRecommendations = filterVideosForFocus(recommendations, focusSettings);
   const showRecommendations = shouldShowRecommendations(focusSettings);
@@ -891,13 +908,17 @@ function App() {
 
         {page === 'local' && (
           <section className="library-section">
-            <div className="section-head">
+            <div className="section-head library-toolbar">
               <div>
                 <h2>Your local video files</h2>
-                <p>
-                  {videos.length} saved videos · {localCount} local files
-                </p>
+                <p>{videos.length} saved videos · {localCount} local files</p>
               </div>
+              <select className="sort-select" value={sortBy} onChange={event => setSortBy(event.target.value)} aria-label="Sort local videos">
+                <option value="recent">Recently added</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="duration">Longest first</option>
+              </select>
             </div>
 
             {videos.length === 0 ? (
@@ -918,7 +939,7 @@ function App() {
               </div>
             ) : (
               <VideoGrid
-                videos={visibleVideos}
+                videos={sortedVisibleVideos}
                 selected={selected}
                 onSelect={setSelected}
                 onPlay={openVideo}
@@ -929,11 +950,17 @@ function App() {
 
         {page === 'bookmarks' && (
           <section className="library-section">
-            <div className="section-head">
+            <div className="section-head library-toolbar">
               <div>
                 <h2>Bookmarked videos</h2>
                 <p>Your saved videos from both libraries.</p>
               </div>
+              <select className="sort-select" value={sortBy} onChange={event => setSortBy(event.target.value)} aria-label="Sort saved videos">
+                <option value="recent">Recently added</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="duration">Longest first</option>
+              </select>
             </div>
 
             <VideoGrid
