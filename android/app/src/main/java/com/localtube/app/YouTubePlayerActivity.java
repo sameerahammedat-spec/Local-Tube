@@ -453,6 +453,25 @@ public class YouTubePlayerActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        // Ask the iframe for one final position sample when Android backgrounds
+        // the Activity. The callback persists it even if Back is not pressed.
+        if (webView != null) {
+            webView.evaluateJavascript(
+                "(function(){try{if(player&&player.getCurrentTime&&player.getDuration){"
+                + "LocalTubeBridge.onProgress(player.getCurrentTime()||0,player.getDuration()||0);"
+                + "}}catch(e){}})();",
+                value -> {
+                    synchronized (YouTubePlayerActivity.this) {
+                        persistCheckpointLocked();
+                    }
+                }
+            );
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle outState) {
         outState.putDouble("position", lastPositionSeconds);
         outState.putDouble("duration", lastDurationSeconds);
