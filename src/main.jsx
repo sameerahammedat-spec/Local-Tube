@@ -1137,7 +1137,7 @@ function App() {
               <div><span className="eyebrow">OPTIONAL DESKTOP PROCESSING</span><h2>Enhance local video</h2></div>
               <button className="icon-btn" disabled={enhancementBusy} onClick={() => setShowEnhancement(false)}><X size={18} /></button>
             </div>
-            <p className="hint">Creates a separate processed copy. Your source video and its existing library entry are never overwritten. FFmpeg and FFprobe must be installed and available on PATH.</p>
+            <p className="hint">Creates a separate processed copy using Lanczos scaling and optional denoise/sharpen filters—not AI super-resolution. Your original is never overwritten. HDR sources are rejected by this SDR-only preset. FFmpeg and FFprobe must be installed and available on PATH.</p>
             {enhancementInfo ? (
               <>
                 <div className="enhancement-metadata">
