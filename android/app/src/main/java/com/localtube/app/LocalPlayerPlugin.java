@@ -109,14 +109,18 @@ public class LocalPlayerPlugin extends Plugin {
 
         long position = prefs.getLong("position_" + videoId, 0L);
         long duration = prefs.getLong("duration_" + videoId, 0L);
+        boolean completed = prefs.getBoolean("completed_" + videoId,
+            duration > 0L && position >= duration * 0.9);
 
-        if (duration > 0L && position >= duration * 0.9) {
+        if (completed || (duration > 0L && position >= duration * 0.9)) {
+            completed = true;
             position = 0L;
         }
 
         JSObject response = new JSObject();
         response.put("positionMs", position);
         response.put("durationMs", duration);
+        response.put("completed", completed);
         call.resolve(response);
     }
 
@@ -135,6 +139,7 @@ public class LocalPlayerPlugin extends Plugin {
         prefs.edit()
             .remove("position_" + videoId)
             .remove("duration_" + videoId)
+            .remove("completed_" + videoId)
             .apply();
 
         call.resolve();
