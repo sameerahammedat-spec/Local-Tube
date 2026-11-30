@@ -25,7 +25,6 @@ public class PlaybackProgressTest {
         // A position beyond the duration is invalid; treat it as completed and restart.
         assertEquals(0L, PlaybackProgress.safeResumePosition(120000L, 100000L));
     }
-}
 
     @Test public void keepsCheckpointBelowCompletionThreshold() {
         assertEquals(89999L, PlaybackProgress.safeResumePosition(89999L, 100000L));
@@ -38,3 +37,4 @@ public class PlaybackProgressTest {
     @Test public void clearsCheckpointWhenDurationIsUnknown() {
         assertEquals(0L, PlaybackProgress.safeResumePosition(50000L, 0L));
     }
+}
