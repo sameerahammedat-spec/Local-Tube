@@ -14,6 +14,7 @@ let db;
 let mainWindow;
 const enhancementJobs = new Map();
 let thumbnailEngineUnavailable = false;
+let mediaProbeUnavailable = false;
 
 function getDb() {
   if (db) return db;
@@ -120,8 +121,42 @@ migrateDesktopDatabase(db);
 }
 
 
+async function inspectDesktopVideo(video) {
+  if (!video?.file_path || !fs.existsSync(video.file_path)) return;
+  const saved = getDb().prepare(
+    'SELECT media_inspected FROM videos WHERE id = ?'
+  ).get(Number(video.id));
+  if (saved?.media_inspected) return;
+
+  try {
+    if (!mediaProbeUnavailable) {
+      const metadata = await inspectMedia(video.file_path);
+      getDb().prepare(
+        'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ?, media_inspected = 1 WHERE id = ?'
+      ).run(
+        metadata.durationSeconds || 0,
+        metadata.width || 0,
+        metadata.height || 0,
+        metadata.bitrate || 0,
+        metadata.videoCodec || '',
+        Number(video.id)
+      );
+      return;
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') mediaProbeUnavailable = true;
+    console.warn('[LocalTube] Desktop media inspection skipped:', video.title || video.id, error.message);
+  }
+
+  getDb().prepare('UPDATE videos SET media_inspected = 1 WHERE id = ?')
+    .run(Number(video.id));
+}
+
 async function generateDesktopThumbnail(video) {
-  if (thumbnailEngineUnavailable || !video?.file_path || !fs.existsSync(video.file_path)) return;
+  if (!video?.file_path || !fs.existsSync(video.file_path)) return;
+  await inspectDesktopVideo(video);
+  if (thumbnailEngineUnavailable) return;
+
   const stat = fs.statSync(video.file_path);
   const key = crypto.createHash('sha256')
     .update(video.file_path + ':' + stat.size + ':' + stat.mtimeMs)
@@ -145,12 +180,11 @@ async function generateDesktopThumbnail(video) {
     console.warn('[LocalTube] Desktop thumbnail extraction skipped:', video.title || video.id, error.message);
   }
 }
-
 async function scheduleDesktopThumbnails(videos) {
   const rows = (videos || []).filter(video => video.file_path);
   let index = 0;
   const worker = async () => {
-    while (index < rows.length && !thumbnailEngineUnavailable) {
+    while (index < rows.length) {
       const video = rows[index++];
       await generateDesktopThumbnail(video);
     }
@@ -162,7 +196,7 @@ function scheduleMissingDesktopThumbnails() {
   try {
     const rows = getDb().prepare(
       `SELECT id, title, file_path FROM videos
-       WHERE file_path <> '' AND (thumbnail_url IS NULL OR thumbnail_url = '')
+       WHERE file_path <> '' AND ((thumbnail_url IS NULL OR thumbnail_url = '') OR media_inspected = 0)
        ORDER BY created_at DESC, id DESC LIMIT 300`
     ).all();
     void scheduleDesktopThumbnails(rows);
@@ -176,7 +210,8 @@ function mapVideo(row) {
     ...row,
     isLocal: Boolean(row.file_path),
     bookmarked: Boolean(row.bookmarked),
-    fileExists: Boolean(row.file_path && fs.existsSync(row.file_path))
+    fileExists: Boolean(row.file_path && fs.existsSync(row.file_path)),
+    durationSeconds: Number(row.media_duration_seconds || row.duration_seconds || 0)
   };
 }
 
