@@ -129,7 +129,8 @@ async function getAndroidDb() {
         ['media_width', 'INTEGER DEFAULT 0'],
         ['media_height', 'INTEGER DEFAULT 0'],
         ['media_bitrate', 'INTEGER DEFAULT 0'],
-        ['media_mime_type', "TEXT DEFAULT ''"]
+        ['media_mime_type', "TEXT DEFAULT ''"],
+        ['media_inspected', 'INTEGER DEFAULT 0']
       ];
       for (const [name, definition] of mediaColumns) {
         const current = await db.query('PRAGMA table_info(videos)');
@@ -205,7 +206,7 @@ async function enrichVideos(rows) {
       video.fileExists = Boolean(result?.exists);
 
       // Inspect metadata once per imported file and cache it in SQLite.
-      if (video.fileExists && !Number(video.media_duration_seconds)) {
+      if (video.fileExists && !Number(video.media_inspected)) {
         try {
           const metadata = await LocalMedia.inspectVideo({ path: video.file_path });
           video.media_duration_seconds = Math.max(0, Number(metadata.durationMs) || 0) / 1000;
@@ -213,12 +214,20 @@ async function enrichVideos(rows) {
           video.media_height = Math.max(0, Number(metadata.height) || 0);
           video.media_bitrate = Math.max(0, Number(metadata.bitrate) || 0);
           video.media_mime_type = String(metadata.mimeType || '');
-          await (await getAndroidDb()).run(
-            'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ? WHERE id = ?',
-            [video.media_duration_seconds, video.media_width, video.media_height, video.media_bitrate, video.media_mime_type, Number(video.id)]
-          );
         } catch (metadataError) {
           console.warn('[LocalTube] Video metadata inspection skipped:', video.title, metadataError);
+        } finally {
+          // Cache even an unsupported/corrupt result to avoid retrying expensive
+          // metadata extraction on every library refresh.
+          video.media_inspected = 1;
+          try {
+            await (await getAndroidDb()).run(
+              'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ?, media_inspected = 1 WHERE id = ?',
+              [video.media_duration_seconds || 0, video.media_width || 0, video.media_height || 0, video.media_bitrate || 0, video.media_mime_type || '', Number(video.id)]
+            );
+          } catch (persistError) {
+            console.warn('[LocalTube] Could not cache video metadata:', persistError);
+          }
         }
       }
 
