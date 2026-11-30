@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
 const { normalizeProgressPayload, getSafeResumePosition } = require('./playback-progress.cjs');
 const { inspectMedia, startEnhancement, estimateOutputSizeBytes } = require('./video-enhancement.cjs');
+const { migrateDesktopDatabase } = require('./database-migrations.cjs');
 
 const dataDir = path.join(app.getPath('userData'), 'LocalTube');
 
@@ -111,24 +112,7 @@ function getDb() {
     END;
   `);
 
-// One-time, versioned migration for legacy databases created before FTS
-// indexing was initialized. External-content FTS tables mirror the source
-// row count even when their index is empty, so COUNT(*) is not a valid test.
-const schemaVersion = db.pragma('user_version', { simple: true });
-if (schemaVersion < 1) {
-  db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
-  db.pragma('user_version = 1');
-}
-
-// Additive lineage column: enhanced copies point to their untouched original.
-const currentSchemaVersion = db.pragma('user_version', { simple: true });
-if (currentSchemaVersion < 2) {
-  const videoColumns = db.pragma('table_info(videos)');
-  if (!videoColumns.some(column => column.name === 'enhanced_from_id')) {
-    db.exec('ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER');
-  }
-  db.pragma('user_version = 2');
-}
+migrateDesktopDatabase(db);
 
   return db;
 }
