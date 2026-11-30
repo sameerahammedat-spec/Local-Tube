@@ -33,8 +33,10 @@ function parseProbeMetadata(payload) {
 function buildVideoFilter(options = {}) {
   const resolution = RESOLUTIONS[options.resolution || '1080p'];
   if (!resolution) throw new Error('Choose a supported output resolution.');
+  const targetWidth = options.portrait ? resolution.height : resolution.width;
+  const targetHeight = options.portrait ? resolution.width : resolution.height;
   const filters = [
-    'scale=' + resolution.width + ':' + resolution.height +
+    'scale=' + targetWidth + ':' + targetHeight +
       ':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos'
   ];
   if (options.denoise) filters.push('hqdn3d=1.5:1.5:6:6');
