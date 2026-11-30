@@ -33,6 +33,14 @@ import { appendTimestamp, normalizeFocusSettings, filterVideosForFocus, shouldSh
 
 const api = createPlatformApi();
 
+function formatEta(value) {
+  const seconds = Math.max(0, Math.ceil(Number(value) || 0));
+  if (seconds < 60) return seconds + 's';
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return minutes + 'm ' + remainder + 's';
+}
+
 function formatBytes(value) {
   const bytes = Math.max(0, Number(value) || 0);
   if (!bytes) return 'Unavailable';
@@ -75,6 +83,7 @@ function App() {
   const [enhancementSharpen, setEnhancementSharpen] = useState(true);
   const [enhancementBusy, setEnhancementBusy] = useState(false);
   const [enhancementProgress, setEnhancementProgress] = useState(0);
+  const [enhancementEta, setEnhancementEta] = useState(null);
 
   // Open a video in the dedicated LocalTube player window.
   async function openVideo(video) {
@@ -259,6 +268,7 @@ function App() {
     if (typeof api.onEnhancementProgress !== 'function') return undefined;
     const unsubscribe = api.onEnhancementProgress(payload => {
       setEnhancementProgress(Math.max(0, Math.min(100, Number(payload?.progress) || 0)));
+      setEnhancementEta(Number.isFinite(Number(payload?.etaSeconds)) ? Number(payload.etaSeconds) : null);
     });
     return typeof unsubscribe === 'function' ? unsubscribe : undefined;
   }, []);
@@ -268,6 +278,7 @@ function App() {
     setShowEnhancement(true);
     setEnhancementInfo(null);
     setEnhancementProgress(0);
+    setEnhancementEta(null);
     setEnhancementBusy(false);
     try {
       setEnhancementInfo(await api.inspectEnhancement(selected.id));
@@ -281,6 +292,7 @@ function App() {
     if (!selected || enhancementBusy) return;
     setEnhancementBusy(true);
     setEnhancementProgress(0);
+    setEnhancementEta(null);
     try {
       const result = await api.startEnhancement({
         videoId: selected.id,
@@ -1155,7 +1167,7 @@ function App() {
                 <label className="enhancement-toggle"><input type="checkbox" checked={enhancementDenoise} disabled={enhancementBusy} onChange={event => setEnhancementDenoise(event.target.checked)} /><span><strong>Denoise</strong><small>Apply a moderate FFmpeg hqdn3d filter.</small></span></label>
                 <label className="enhancement-toggle"><input type="checkbox" checked={enhancementSharpen} disabled={enhancementBusy} onChange={event => setEnhancementSharpen(event.target.checked)} /><span><strong>Sharpen</strong><small>Apply a restrained unsharp mask.</small></span></label>
                 <div className="enhancement-estimate"><span>Estimated output size</span><strong>{formatBytes(enhancementInfo.estimates?.[enhancementResolution] || 0)}</strong><small>Estimate only; actual CRF output varies with content. Check free disk space before processing.</small></div>
-                {enhancementBusy && <div className="enhancement-progress"><div><span>Processing</span><strong>{Math.round(enhancementProgress)}%</strong></div><span><i style={{width: enhancementProgress + '%'}} /></span></div>}
+                {enhancementBusy && <div className="enhancement-progress"><div><span>Processing{enhancementEta !== null && enhancementProgress < 100 ? ' · ETA ' + formatEta(enhancementEta) : ''}</span><strong>{Math.round(enhancementProgress)}%</strong></div><span><i style={{width: enhancementProgress + '%'}} /></span></div>}
                 <div className="enhancement-actions">
                   <button className="primary-btn" disabled={enhancementBusy} onClick={startVideoEnhancement}>{enhancementBusy ? 'Processing…' : 'Create enhanced copy'}</button>
                   {enhancementBusy && <button className="outline-btn" onClick={cancelVideoEnhancement}>Cancel</button>}
