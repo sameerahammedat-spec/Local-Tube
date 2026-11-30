@@ -35,6 +35,8 @@ public class YouTubePlayerActivity extends Activity {
     private double lastDurationSeconds = 0;
     private boolean completed = false;
     private boolean resultSent = false;
+    private static final String CHECKPOINT_PREFS = "localtube_youtube_playback";
+    private long lastCheckpointWriteMs = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -328,6 +330,11 @@ public class YouTubePlayerActivity extends Activity {
 
                 completed = lastDurationSeconds > 0 &&
                     lastPositionSeconds / lastDurationSeconds >= 0.9;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastCheckpointWriteMs >= 5000L) {
+                    persistCheckpointLocked();
+                    lastCheckpointWriteMs = now;
+                }
             }
         }
 
@@ -390,8 +397,23 @@ public class YouTubePlayerActivity extends Activity {
         }
     }
 
+    private void persistCheckpointLocked() {
+        if (videoId == null || videoId.isEmpty()) return;
+        long position = Math.max(0L, Math.round(lastPositionSeconds * 1000.0));
+        long duration = Math.max(0L, Math.round(lastDurationSeconds * 1000.0));
+        long safePosition = PlaybackProgress.safeResumePosition(position, duration);
+        getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE).edit()
+            .putLong("position_" + videoId, safePosition)
+            .putLong("duration_" + videoId, duration)
+            .putBoolean("completed_" + videoId, completed)
+            .commit();
+    }
+
     private void finishWithProgress() {
         if (resultSent) return;
+        synchronized (this) {
+            persistCheckpointLocked();
+        }
         resultSent = true;
 
         Intent result = new Intent();
@@ -435,6 +457,7 @@ public class YouTubePlayerActivity extends Activity {
         outState.putDouble("position", lastPositionSeconds);
         outState.putDouble("duration", lastDurationSeconds);
         outState.putBoolean("completed", completed);
+        synchronized (this) { persistCheckpointLocked(); }
         super.onSaveInstanceState(outState);
     }
 
