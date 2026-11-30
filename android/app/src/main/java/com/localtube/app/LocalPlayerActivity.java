@@ -39,6 +39,8 @@ import androidx.media3.ui.PlayerView;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 
 public class LocalPlayerActivity extends AppCompatActivity {
@@ -149,16 +151,54 @@ public class LocalPlayerActivity extends AppCompatActivity {
                 controller = future.get();
                 playerView.setPlayer(controller);
 
-                MediaMetadata metadata = new MediaMetadata.Builder()
-                    .setTitle(title == null ? "LocalTube" : title)
-                    .build();
-                MediaItem item = new MediaItem.Builder()
-                    .setMediaId(videoId)
-                    .setUri(Uri.fromFile(file))
-                    .setMediaMetadata(metadata)
-                    .build();
+                ArrayList<Bundle> queue = getIntent().getParcelableArrayListExtra("queue");
+                List<MediaItem> mediaItems = new ArrayList<>();
+                int queueIndex = getIntent().getIntExtra("queueIndex", 0);
 
-                controller.setMediaItem(item, Math.max(0L, resume));
+                if (queue != null && !queue.isEmpty()) {
+                    for (Bundle entry : queue) {
+                        String entryPath = entry.getString("path", "");
+                        String entryId = entry.getString("videoId", "");
+                        File entryFile = new File(entryPath);
+                        if (entryId.isEmpty() || !entryFile.isFile() || !entryFile.canRead()) continue;
+                        MediaMetadata metadata = new MediaMetadata.Builder()
+                            .setTitle(entry.getString("title", "LocalTube"))
+                            .build();
+                        mediaItems.add(new MediaItem.Builder()
+                            .setMediaId(entryId)
+                            .setUri(Uri.fromFile(entryFile))
+                            .setMediaMetadata(metadata)
+                            .build());
+                    }
+                }
+
+                if (mediaItems.isEmpty()) {
+                    MediaMetadata metadata = new MediaMetadata.Builder()
+                        .setTitle(title == null ? "LocalTube" : title)
+                        .build();
+                    mediaItems.add(new MediaItem.Builder()
+                        .setMediaId(videoId)
+                        .setUri(Uri.fromFile(file))
+                        .setMediaMetadata(metadata)
+                        .build());
+                    queueIndex = 0;
+                } else {
+                    queueIndex = Math.max(0, Math.min(queueIndex, mediaItems.size() - 1));
+                    videoId = mediaItems.get(queueIndex).mediaId;
+                }
+
+                controller.addListener(new Player.Listener() {
+                    @Override public void onMediaItemTransition(MediaItem mediaItem, int reason) {
+                        if (mediaItem != null && mediaItem.mediaId != null) {
+                            videoId = mediaItem.mediaId;
+                            CharSequence mediaTitle = mediaItem.mediaMetadata.title;
+                            if (mediaTitle != null) setTitle(mediaTitle);
+                        }
+                        saveCheckpoint();
+                    }
+                });
+
+                controller.setMediaItems(mediaItems, queueIndex, Math.max(0L, resume));
                 controller.prepare();
                 controller.play();
                 controller.addListener(new Player.Listener() {
@@ -359,6 +399,8 @@ public class LocalPlayerActivity extends AppCompatActivity {
         if (controller != null) {
             lastPositionMs = Math.max(0L, controller.getCurrentPosition());
             lastDurationMs = Math.max(0L, controller.getDuration());
+            MediaItem current = controller.getCurrentMediaItem();
+            if (current != null && current.mediaId != null) videoId = current.mediaId;
         }
         if (videoId == null) return;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
