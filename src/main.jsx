@@ -26,6 +26,7 @@ import {
   Tv
 } from 'lucide-react';
 import './style.css';
+import './premium.css';
 
 import { createPlatformApi } from './platform/index.js';
 import { appendTimestamp, normalizeFocusSettings, filterVideosForFocus, shouldShowRecommendations, getDisplayVideoTitle, isUserCancelledPicker } from './lib/playback-utils.mjs';
