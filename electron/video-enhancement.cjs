@@ -51,7 +51,7 @@ function buildFfmpegArgs(inputPath, outputPath, options = {}) {
     '-map', '0:v:0', '-map', '0:a?',
     '-vf', buildVideoFilter(options),
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '19',
-    '-pix_fmt', 'yuv420p', '-c:a', 'copy',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
     '-movflags', '+faststart',
     '-progress', 'pipe:1', '-nostats',
     outputPath
