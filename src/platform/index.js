@@ -1,5 +1,6 @@
 
 import { registerPlugin, Capacitor } from '@capacitor/core';
+import { normalizeProgressSample, isUserCancelledPicker } from '../lib/playback-utils.mjs';
 import { FilePicker } from '@capawesome/capacitor-file-picker';
 import {
   CapacitorSQLite,
@@ -112,19 +113,49 @@ async function getAndroidDb() {
         `);
       }
 
+      // Additive enhancement lineage metadata; existing rows remain untouched.
+      const refreshedColumns = await db.query('PRAGMA table_info(videos)');
+      const hasEnhancedFromId = (refreshedColumns.values || []).some(
+        column => column.name === 'enhanced_from_id'
+      );
+      if (!hasEnhancedFromId) {
+        await db.execute(
+          'ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER'
+        );
+      }
+
+      const mediaColumns = [
+        ['media_duration_seconds', 'REAL DEFAULT 0'],
+        ['media_width', 'INTEGER DEFAULT 0'],
+        ['media_height', 'INTEGER DEFAULT 0'],
+        ['media_bitrate', 'INTEGER DEFAULT 0'],
+        ['media_mime_type', "TEXT DEFAULT ''"],
+        ['media_inspected', 'INTEGER DEFAULT 0']
+      ];
+      for (const [name, definition] of mediaColumns) {
+        const current = await db.query('PRAGMA table_info(videos)');
+        if (!(current.values || []).some(column => column.name === name)) {
+          await db.execute('ALTER TABLE videos ADD COLUMN ' + name + ' ' + definition);
+        }
+      }
+
       // Create indexes only AFTER tables and migration exist.
+      // Older databases may already contain duplicate catalogue entries.
+      // Rebuild lookup indexes as non-unique so an upgrade never fails or
+      // requires deleting user rows. Import code performs duplicate checks.
       await db.execute(`
-        CREATE UNIQUE INDEX IF NOT EXISTS videos_unique_source_uri
-        ON videos(source_uri)
-        WHERE source_uri IS NOT NULL AND source_uri <> '';
+        DROP INDEX IF EXISTS videos_unique_source_uri;
+        DROP INDEX IF EXISTS videos_unique_local_path;
+        DROP INDEX IF EXISTS videos_unique_youtube_id;
 
-        CREATE UNIQUE INDEX IF NOT EXISTS videos_unique_local_path
-        ON videos(file_path)
-        WHERE file_path IS NOT NULL AND file_path <> '';
+        CREATE INDEX IF NOT EXISTS videos_source_uri_lookup
+        ON videos(source_uri);
 
-        CREATE UNIQUE INDEX IF NOT EXISTS videos_unique_youtube_id
-        ON videos(youtube_id)
-        WHERE youtube_id IS NOT NULL AND youtube_id <> '';
+        CREATE INDEX IF NOT EXISTS videos_local_path_lookup
+        ON videos(file_path);
+
+        CREATE INDEX IF NOT EXISTS videos_youtube_id_lookup
+        ON videos(youtube_id);
 
         CREATE INDEX IF NOT EXISTS watch_history_recent
         ON watch_history(last_watched_at DESC);
@@ -152,39 +183,101 @@ function mapVideo(row) {
     bookmarked: Boolean(row.bookmarked),
     fileExists: false,
     progressSeconds: asNumber(row.position_seconds),
-    durationSeconds: asNumber(row.duration_seconds),
+    durationSeconds: asNumber(row.media_duration_seconds || row.duration_seconds),
     completed: Boolean(row.completed)
   };
 }
 
 async function enrichVideos(rows) {
   const videos = (rows || []).map(mapVideo);
+  let nextIndex = 0;
 
-  await Promise.all(
-    videos.map(async video => {
-      if (!video.file_path) {
-        video.fileExists = false;
-        return;
+  async function enrichOne(video) {
+    if (!video.file_path) {
+      video.fileExists = false;
+      return;
+    }
+
+    try {
+      const result = await LocalMedia.fileExists({
+        path: video.file_path
+      });
+
+      video.fileExists = Boolean(result?.exists);
+
+      // Inspect metadata once per imported file and cache it in SQLite.
+      if (video.fileExists && !Number(video.media_inspected)) {
+        try {
+          const metadata = await LocalMedia.inspectVideo({ path: video.file_path });
+          video.media_duration_seconds = Math.max(0, Number(metadata.durationMs) || 0) / 1000;
+          video.media_width = Math.max(0, Number(metadata.width) || 0);
+          video.media_height = Math.max(0, Number(metadata.height) || 0);
+          video.media_bitrate = Math.max(0, Number(metadata.bitrate) || 0);
+          video.media_mime_type = String(metadata.mimeType || '');
+        } catch (metadataError) {
+          console.warn('[LocalTube] Video metadata inspection skipped:', video.title, metadataError);
+        } finally {
+          // Cache even an unsupported/corrupt result to avoid retrying expensive
+          // metadata extraction on every library refresh.
+          video.media_inspected = 1;
+          try {
+            await (await getAndroidDb()).run(
+              'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ?, media_inspected = 1 WHERE id = ?',
+              [video.media_duration_seconds || 0, video.media_width || 0, video.media_height || 0, video.media_bitrate || 0, video.media_mime_type || '', Number(video.id)]
+            );
+          } catch (persistError) {
+            console.warn('[LocalTube] Could not cache video metadata:', persistError);
+          }
+        }
       }
 
-      try {
-        const result = await LocalMedia.fileExists({
-          path: video.file_path
-        });
+      // Older imports do not have a poster yet. Generate one on demand
+      // and persist its WebView-safe URL so later library loads are instant.
+      if (video.fileExists && !video.thumbnail_url) {
+        try {
+          const thumbnail = await LocalMedia.createThumbnail({
+            path: video.file_path
+          });
 
-        video.fileExists = Boolean(result?.exists);
-      } catch (error) {
-        console.warn(
-          '[LocalTube] Could not check file:',
-          video.file_path,
-          error
-        );
+          if (thumbnail?.path) {
+            const thumbnailUrl = Capacitor.convertFileSrc(thumbnail.path);
+            video.thumbnail_url = thumbnailUrl;
 
-        video.fileExists = false;
+            await (await getAndroidDb()).run(
+              'UPDATE videos SET thumbnail_url = ? WHERE id = ?',
+              [thumbnailUrl, Number(video.id)]
+            );
+          }
+        } catch (thumbnailError) {
+          console.warn(
+            '[LocalTube] Thumbnail generation skipped:',
+            video.title,
+            thumbnailError
+          );
+        }
       }
-    })
-  );
+    } catch (error) {
+      console.warn(
+        '[LocalTube] Could not check file:',
+        video.file_path,
+        error
+      );
 
+      video.fileExists = false;
+    }
+  }
+
+  // Keep native video decoders bounded so a large library cannot exhaust
+  // memory by opening hundreds of MediaMetadataRetriever instances at once.
+  const workerCount = Math.min(4, videos.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < videos.length) {
+      const index = nextIndex++;
+      await enrichOne(videos[index]);
+    }
+  });
+
+  await Promise.all(workers);
   return videos;
 }
 
@@ -421,11 +514,20 @@ async function androidRecordProgress({
   const db = await getAndroidDb();
 
   const id = Number(videoId);
-  const position = Math.max(0, asNumber(positionSeconds));
-  const duration = Math.max(0, asNumber(durationSeconds));
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error('Invalid video ID for playback progress.');
+  }
 
-  const completed =
-    duration > 0 && position / duration >= 0.9 ? 1 : 0;
+  // Ignore transient samples while the YouTube iframe/ExoPlayer is starting
+  // or closing. A zero duration must never erase a previously saved position.
+  const sample = normalizeProgressSample(positionSeconds, durationSeconds);
+  if (!sample) {
+    return { success: false, ignored: true };
+  }
+
+  const position = sample.positionSeconds;
+  const duration = sample.durationSeconds;
+  const completed = sample.completed ? 1 : 0;
 
   await db.run(
     `
@@ -481,6 +583,9 @@ async function androidGetHistory(limit = 30) {
 
       INNER JOIN videos v
         ON v.id = h.video_id
+
+      WHERE h.completed = 0
+        AND h.position_seconds > 0
 
       ORDER BY h.last_watched_at DESC
 
@@ -563,14 +668,23 @@ async function androidGetRecommendations(limit = 20) {
 async function androidImportFiles() {
   const db = await getAndroidDb();
 
-  const pickerResult = await FilePicker.pickVideos({
-    limit: 0
-  });
+  let pickerResult;
+  try {
+    pickerResult = await FilePicker.pickVideos({ limit: 0 });
+  } catch (error) {
+    // Android's document picker can reject with "pickFiles canceled"
+    // when the user simply presses Back. Treat that as a normal dismissal.
+    if (isUserCancelledPicker(error)) {
+      return { cancelled: true, addedCount: 0, skippedCount: 0, errors: [] };
+    }
+    throw error;
+  }
 
   const files = pickerResult?.files || [];
 
   if (!files.length) {
     return {
+      cancelled: true,
       addedCount: 0,
       skippedCount: 0,
       errors: []
@@ -584,6 +698,7 @@ async function androidImportFiles() {
 
   for (const file of files) {
     let copiedPath = '';
+    let stored = false;
 
     try {
       if (!file.path) {
@@ -672,6 +787,7 @@ async function androidImportFiles() {
 
       if (changes > 0) {
         addedCount++;
+        stored = true;
       } else {
         skippedCount++;
       }
@@ -685,6 +801,14 @@ async function androidImportFiles() {
       errors.push(
         `${file.name || 'Video'}: ${getErrorMessage(error)}`
       );
+    } finally {
+      if (copiedPath && !stored) {
+        try {
+          await LocalMedia.deleteVideoCopy({ path: copiedPath });
+        } catch (cleanupError) {
+          console.warn('[LocalTube] Could not remove an unused imported copy:', cleanupError);
+        }
+      }
     }
   }
 
@@ -973,13 +1097,52 @@ async function androidOpenPlayer(videoId) {
       );
     }
 
-    // The current YouTubePlayer native implementation returns
-    // when the player is launched. It does not yet return the
-    // final playback position. See the implementation note below.
-   const playbackResult = await YouTubePlayer.play({
-  videoId: video.youtube_id,
-  title: video.title || 'LocalTube'
-});
+    const historyResult = await db.query(
+      `SELECT position_seconds, duration_seconds, completed
+       FROM watch_history WHERE video_id = ? LIMIT 1`,
+      [Number(video.id)]
+    );
+    const saved = historyResult.values?.[0];
+    const savedPosition = Math.max(0, asNumber(saved?.position_seconds));
+    const savedDuration = Math.max(0, asNumber(saved?.duration_seconds));
+
+    // Recover a native checkpoint first: it survives process death even if
+    // the Activity never had a chance to return its final playback result.
+    let checkpoint = null;
+    try {
+      checkpoint = await YouTubePlayer.getCheckpoint({ videoId: video.youtube_id });
+    } catch (error) {
+      console.warn('[LocalTube] Could not recover YouTube checkpoint:', error);
+    }
+    const checkpointPosition = Math.max(0, asNumber(checkpoint?.positionSeconds));
+    const checkpointDuration = Math.max(0, asNumber(checkpoint?.durationSeconds));
+    const checkpointValid = checkpoint && !checkpoint.completed &&
+      checkpointDuration > 0 && checkpointPosition < checkpointDuration;
+    const historyValid = saved && !Boolean(saved.completed) &&
+      savedDuration > 0 && savedPosition < savedDuration;
+    if (checkpoint?.completed && checkpointDuration > 0) {
+      await androidRecordProgress({
+        videoId: video.id,
+        positionSeconds: checkpointDuration * 0.9,
+        durationSeconds: checkpointDuration
+      });
+    } else if (checkpointValid && checkpointPosition > savedPosition) {
+      await androidRecordProgress({
+        videoId: video.id,
+        positionSeconds: checkpointPosition,
+        durationSeconds: checkpointDuration
+      });
+    }
+
+    const resumePositionSeconds = checkpointValid && checkpointPosition > savedPosition
+      ? checkpointPosition
+      : historyValid ? savedPosition : checkpointValid ? checkpointPosition : 0;
+
+    const playbackResult = await YouTubePlayer.play({
+      videoId: video.youtube_id,
+      title: video.title || 'LocalTube',
+      startPositionSeconds: resumePositionSeconds
+    });
 
 if (
   playbackResult &&
@@ -991,12 +1154,22 @@ if (
     positionSeconds: playbackResult.positionSeconds || 0,
     durationSeconds: playbackResult.durationSeconds || 0
   });
+  try {
+    await YouTubePlayer.clearCheckpoint({ videoId: video.youtube_id });
+  } catch (error) {
+    console.warn('[LocalTube] Could not clear YouTube checkpoint:', error);
+  }
 }
 
 return playbackResult;
   }
 
   // Local video playback.
+  const fileCheck = await LocalMedia.fileExists({ path: video.file_path });
+  if (!fileCheck?.exists) {
+    throw new Error('This local video file is missing or cannot be read. Re-import it to restore playback.');
+  }
+
   const id = String(video.id);
 
   let checkpoint = {
@@ -1027,10 +1200,13 @@ return playbackResult;
     ) / 1000;
 
   // Save a recovered checkpoint before playback starts.
-  if (
-    resumePositionMs > 0 ||
-    checkpointDurationSeconds > 0
-  ) {
+  if (checkpoint?.completed && checkpointDurationSeconds > 0) {
+    await androidRecordProgress({
+      videoId: video.id,
+      positionSeconds: checkpointDurationSeconds * 0.9,
+      durationSeconds: checkpointDurationSeconds
+    });
+  } else if (resumePositionMs > 0 && checkpointDurationSeconds > 0) {
     await androidRecordProgress({
       videoId: video.id,
       positionSeconds: resumePositionMs / 1000,
@@ -1038,11 +1214,30 @@ return playbackResult;
     });
   }
 
+  const queueResult = await db.query(
+    `SELECT id, title, file_path
+     FROM videos
+     WHERE file_path <> ''
+     ORDER BY created_at DESC, id DESC
+     LIMIT 300`
+  );
+  const queue = (queueResult.values || [])
+    .filter(item => item.file_path)
+    .map(item => ({
+      videoId: String(item.id),
+      title: item.title || 'LocalTube',
+      path: item.file_path
+    }));
+  if (!queue.some(item => item.videoId === id)) {
+    queue.push({ videoId: id, title: video.title || 'LocalTube', path: video.file_path });
+  }
+
   const playbackResult = await LocalPlayer.play({
     path: video.file_path,
     title: video.title || 'LocalTube',
     videoId: id,
-    resumePositionMs
+    resumePositionMs,
+    queue
   });
 
   // Save the final player position when Android returns it.
@@ -1051,16 +1246,17 @@ return playbackResult;
     playbackResult.videoId
   ) {
     await androidRecordProgress({
-      videoId: video.id,
+      videoId: Number(playbackResult.videoId) || video.id,
       positionSeconds: playbackResult.positionSeconds,
       durationSeconds: playbackResult.durationSeconds
     });
   }
 
   try {
-    await LocalPlayer.clearCheckpoint({
-      videoId: id
-    });
+    await LocalPlayer.clearCheckpoint({ videoId: id });
+    if (playbackResult?.videoId && String(playbackResult.videoId) !== id) {
+      await LocalPlayer.clearCheckpoint({ videoId: String(playbackResult.videoId) });
+    }
   } catch (error) {
     console.warn(
       '[LocalTube] Could not clear playback checkpoint:',
@@ -1081,6 +1277,39 @@ function unavailable(feature) {
       `${feature} is not connected yet.`
     );
   };
+}
+
+async function androidGetFocusSettings() {
+  const db = await getAndroidDb();
+  const result = await db.query(
+    'SELECT key, value FROM settings WHERE key LIKE ?',
+    ['focus:%']
+  );
+  const settings = {};
+  for (const row of result.values || []) {
+    const key = String(row.key || '').replace(/^focus:/, '');
+    try {
+      settings[key] = JSON.parse(row.value);
+    } catch (error) {
+      console.warn('[LocalTube] Ignoring invalid focus preference:', key);
+    }
+  }
+  return settings;
+}
+
+async function androidSaveFocusSettings(values = {}) {
+  const db = await getAndroidDb();
+  const allowed = ['enabled', 'hideYouTube', 'hideRecommendations', 'hideShorts'];
+  for (const key of allowed) {
+    if (typeof values[key] === 'boolean') {
+      await db.run(
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [`focus:${key}`, JSON.stringify(values[key])]
+      );
+    }
+  }
+  return { saved: true };
 }
 
 function createAndroidApi() {
@@ -1108,6 +1337,8 @@ function createAndroidApi() {
     getHistory: androidGetHistory,
     recordProgress: androidRecordProgress,
     getRecommendations: androidGetRecommendations,
+    getFocusSettings: androidGetFocusSettings,
+    saveFocusSettings: androidSaveFocusSettings,
 
     getDataPath: async () =>
       'LocalTube Android private database'

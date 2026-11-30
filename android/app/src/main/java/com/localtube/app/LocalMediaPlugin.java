@@ -3,6 +3,8 @@ package com.localtube.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 
 import androidx.activity.result.ActivityResult;
@@ -20,6 +22,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 @CapacitorPlugin(name = "LocalMedia")
 public class LocalMediaPlugin extends Plugin {
@@ -128,6 +131,190 @@ public class LocalMediaPlugin extends Plugin {
                 "Video import failed: " + error.getMessage(),
                 error
             );
+        }
+    }
+
+
+    @PluginMethod
+    public void deleteVideoCopy(PluginCall call) {
+        String requestedPath = call.getString("path");
+        if (requestedPath == null || requestedPath.trim().isEmpty()) {
+            call.reject("A video path is required.");
+            return;
+        }
+        try {
+            File videoDirectory = new File(getContext().getFilesDir(), "LocalTube/videos").getCanonicalFile();
+            File target = new File(requestedPath).getCanonicalFile();
+            if (!videoDirectory.equals(target.getParentFile()) || !target.isFile()) {
+                call.reject("The requested file is not a managed LocalTube video copy.");
+                return;
+            }
+            if (!target.delete()) {
+                call.reject("Could not remove the unused video copy.");
+                return;
+            }
+            JSObject response = new JSObject();
+            response.put("deleted", true);
+            call.resolve(response);
+        } catch (Exception error) {
+            call.reject("Could not remove the unused video copy: " + error.getMessage(), error);
+        }
+    }
+
+    private String thumbnailCacheKey(File source) {
+        String identity = source.getAbsolutePath() + ":" + source.length() + ":" + source.lastModified();
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
+            StringBuilder key = new StringBuilder();
+            for (byte value : digest) key.append(String.format("%02x", value));
+            return key.toString();
+        } catch (Exception error) {
+            return Integer.toHexString(identity.hashCode());
+        }
+    }
+    @PluginMethod
+    public void inspectVideo(PluginCall call) {
+        String sourcePath = call.getString("path");
+        if (sourcePath == null || sourcePath.trim().isEmpty()) {
+            call.reject("A local video path is required.");
+            return;
+        }
+        File source = new File(sourcePath);
+        if (!source.isFile() || !source.canRead()) {
+            call.reject("The local video file is not readable.");
+            return;
+        }
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(source.getAbsolutePath());
+            JSObject response = new JSObject();
+            response.put("durationMs", parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)));
+            response.put("width", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)));
+            response.put("height", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)));
+            response.put("bitrate", parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)));
+            response.put("mimeType", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
+            response.put("rotation", parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)));
+            response.put("fileSize", source.length());
+            call.resolve(response);
+        } catch (Exception error) {
+            call.reject("Could not inspect video metadata: " + error.getMessage(), error);
+        } finally {
+            try { retriever.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private long parseLong(String value) {
+        try { return Long.parseLong(value); } catch (Exception ignored) { return 0L; }
+    }
+
+    private int parseInt(String value) {
+        try { return Integer.parseInt(value); } catch (Exception ignored) { return 0; }
+    }
+
+    @PluginMethod
+    public void createThumbnail(PluginCall call) {
+        String sourcePath = call.getString("path");
+
+        if (sourcePath == null || sourcePath.trim().isEmpty()) {
+            call.reject("A local video path is required.");
+            return;
+        }
+
+        File source = new File(sourcePath);
+        if (!source.isFile() || !source.canRead()) {
+            call.reject("The local video file is not readable.");
+            return;
+        }
+
+        File thumbnailDirectory = new File(
+            getContext().getFilesDir(),
+            "LocalTube/thumbnails"
+        );
+
+        if (!thumbnailDirectory.exists() && !thumbnailDirectory.mkdirs()) {
+            call.reject("Could not create thumbnail storage.");
+            return;
+        }
+
+        String cacheKey = thumbnailCacheKey(source);
+        File outputFile = new File(thumbnailDirectory, cacheKey + ".jpg");
+
+        // Reuse the persisted poster on subsequent library refreshes.
+        if (outputFile.isFile() && outputFile.length() > 0) {
+            JSObject cached = new JSObject();
+            cached.put("path", outputFile.getAbsolutePath());
+            call.resolve(cached);
+            return;
+        }
+
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        Bitmap frame = null;
+
+        try {
+            retriever.setDataSource(source.getAbsolutePath());
+
+            try {
+                frame = retriever.getFrameAtTime(
+                    1_000_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                );
+            } catch (Exception ignored) {
+                // Some containers do not support seeking to a one-second frame.
+            }
+
+            if (frame == null) {
+                frame = retriever.getFrameAtTime();
+            }
+
+            if (frame == null) {
+                throw new IOException("No video frame could be decoded.");
+            }
+
+            int maxWidth = 640;
+            int maxHeight = 360;
+            float scale = Math.min(
+                1f,
+                Math.min(
+                    (float) maxWidth / frame.getWidth(),
+                    (float) maxHeight / frame.getHeight()
+                )
+            );
+
+            int width = Math.max(1, Math.round(frame.getWidth() * scale));
+            int height = Math.max(1, Math.round(frame.getHeight() * scale));
+            Bitmap scaled = Bitmap.createScaledBitmap(frame, width, height, true);
+
+            try (FileOutputStream output = new FileOutputStream(outputFile)) {
+                if (!scaled.compress(Bitmap.CompressFormat.JPEG, 84, output)) {
+                    throw new IOException("Could not encode video thumbnail.");
+                }
+                output.flush();
+            } finally {
+                if (scaled != frame && !scaled.isRecycled()) {
+                    scaled.recycle();
+                }
+            }
+
+            JSObject response = new JSObject();
+            response.put("path", outputFile.getAbsolutePath());
+            call.resolve(response);
+
+        } catch (Exception error) {
+            if (outputFile.exists()) {
+                outputFile.delete();
+            }
+            call.reject(
+                "Could not generate video thumbnail: " + error.getMessage(),
+                error
+            );
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+            if (frame != null && !frame.isRecycled()) {
+                frame.recycle();
+            }
         }
     }
 

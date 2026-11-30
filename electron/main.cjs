@@ -1,13 +1,20 @@
 ﻿const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
+const { normalizeProgressPayload, getSafeResumePosition } = require('./playback-progress.cjs');
+const { inspectMedia, extractThumbnail, startEnhancement, estimateOutputSizeBytes, detectHardwareEncoder } = require('./video-enhancement.cjs');
+const { migrateDesktopDatabase } = require('./database-migrations.cjs');
 
 const dataDir = path.join(app.getPath('userData'), 'LocalTube');
 
 let db;
 let mainWindow;
+const enhancementJobs = new Map();
+let thumbnailEngineUnavailable = false;
+let mediaProbeUnavailable = false;
 
 function getDb() {
   if (db) return db;
@@ -108,11 +115,94 @@ function getDb() {
     END;
   `);
 
-// Rebuild the FTS index once when the app starts.
-// This indexes existing videos without deleting them.
-db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
+migrateDesktopDatabase(db);
 
   return db;
+}
+
+
+async function inspectDesktopVideo(video) {
+  if (!video?.file_path || !fs.existsSync(video.file_path)) return;
+  const saved = getDb().prepare(
+    'SELECT media_inspected FROM videos WHERE id = ?'
+  ).get(Number(video.id));
+  if (saved?.media_inspected) return;
+
+  try {
+    if (!mediaProbeUnavailable) {
+      const metadata = await inspectMedia(video.file_path);
+      getDb().prepare(
+        'UPDATE videos SET media_duration_seconds = ?, media_width = ?, media_height = ?, media_bitrate = ?, media_mime_type = ?, media_inspected = 1 WHERE id = ?'
+      ).run(
+        metadata.durationSeconds || 0,
+        metadata.width || 0,
+        metadata.height || 0,
+        metadata.bitrate || 0,
+        metadata.videoCodec || '',
+        Number(video.id)
+      );
+      return;
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') mediaProbeUnavailable = true;
+    console.warn('[LocalTube] Desktop media inspection skipped:', video.title || video.id, error.message);
+  }
+
+  getDb().prepare('UPDATE videos SET media_inspected = 1 WHERE id = ?')
+    .run(Number(video.id));
+}
+
+async function generateDesktopThumbnail(video) {
+  if (!video?.file_path || !fs.existsSync(video.file_path)) return;
+  await inspectDesktopVideo(video);
+  if (thumbnailEngineUnavailable) return;
+
+  const stat = fs.statSync(video.file_path);
+  const key = crypto.createHash('sha256')
+    .update(video.file_path + ':' + stat.size + ':' + stat.mtimeMs)
+    .digest('hex');
+  const directory = path.join(dataDir, 'Thumbnails');
+  fs.mkdirSync(directory, { recursive: true });
+  const outputPath = path.join(directory, key + '.jpg');
+
+  try {
+    if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+      await extractThumbnail(video.file_path, outputPath);
+    }
+    const thumbnailUrl = pathToFileURL(outputPath).href;
+    getDb().prepare('UPDATE videos SET thumbnail_url = ? WHERE id = ?')
+      .run(thumbnailUrl, Number(video.id));
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('library:thumbnailUpdated', { videoId: Number(video.id) });
+    }
+  } catch (error) {
+    if (error.code === 'ENOENT') thumbnailEngineUnavailable = true;
+    console.warn('[LocalTube] Desktop thumbnail extraction skipped:', video.title || video.id, error.message);
+  }
+}
+async function scheduleDesktopThumbnails(videos) {
+  const rows = (videos || []).filter(video => video.file_path);
+  let index = 0;
+  const worker = async () => {
+    while (index < rows.length) {
+      const video = rows[index++];
+      await generateDesktopThumbnail(video);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, rows.length) }, worker));
+}
+
+function scheduleMissingDesktopThumbnails() {
+  try {
+    const rows = getDb().prepare(
+      `SELECT id, title, file_path FROM videos
+       WHERE file_path <> '' AND ((thumbnail_url IS NULL OR thumbnail_url = '') OR media_inspected = 0)
+       ORDER BY created_at DESC, id DESC LIMIT 300`
+    ).all();
+    void scheduleDesktopThumbnails(rows);
+  } catch (error) {
+    console.warn('[LocalTube] Could not schedule desktop thumbnails:', error);
+  }
 }
 
 function mapVideo(row) {
@@ -120,7 +210,8 @@ function mapVideo(row) {
     ...row,
     isLocal: Boolean(row.file_path),
     bookmarked: Boolean(row.bookmarked),
-    fileExists: Boolean(row.file_path && fs.existsSync(row.file_path))
+    fileExists: Boolean(row.file_path && fs.existsSync(row.file_path)),
+    durationSeconds: Number(row.media_duration_seconds || row.duration_seconds || 0)
   };
 }
 
@@ -239,6 +330,8 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  mainWindow.webContents.once('did-finish-load', scheduleMissingDesktopThumbnails);
+
   mainWindow.webContents.setWindowOpenHandler(() => ({
     action: 'deny'
   }));
@@ -280,19 +373,16 @@ ipcMain.handle('history:list', (_event, limit = 20) => {
 // Save playback progress reported by the player window.
 ipcMain.on('player:progress', (_event, payload = {}) => {
   try {
-    const videoId = Number(payload.videoId);
-    const position = Math.max(0, Number(payload.positionSeconds) || 0);
-    const duration = Math.max(0, Number(payload.durationSeconds) || 0);
+    const progress = normalizeProgressPayload(payload);
+    if (!progress) return;
 
-    if (!Number.isInteger(videoId) || videoId <= 0) return;
+    const { videoId, positionSeconds: position, durationSeconds: duration, completed } = progress;
 
     const exists = getDb().prepare(
       'SELECT id FROM videos WHERE id = ?'
     ).get(videoId);
 
     if (!exists) return;
-
-    const completed = duration > 0 && position / duration >= 0.9 ? 1 : 0;
 
     getDb().prepare(`
       INSERT INTO watch_history(
@@ -342,27 +432,6 @@ positionSeconds
 console.error('[LocalTube] Timestamp event failed:', error);
 }
 });
-// Receive playback timestamp from the player window.
-ipcMain.on('player:time', (_event, payload = {}) => {
-  const videoId = Number(payload.videoId);
-
-  const position = Math.max(
-    0,
-    Number(payload.positionSeconds) || 0
-  );
-
-  if (!Number.isInteger(videoId) || videoId <= 0) {
-    return;
-  }
-
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('player:time', {
-      videoId,
-      positionSeconds: position
-    });
-  }
-});
-
 // List imported YouTube channels.
 ipcMain.handle('channels:list', () => {
   return listChannels();
@@ -389,6 +458,8 @@ ipcMain.handle('library:importFiles', async () => {
   if (result.canceled || !result.filePaths?.length) {
     return {
       addedCount: 0,
+      skippedCount: 0,
+      errors: [],
       videos: listVideos({ type: 'local' })
     };
   }
@@ -405,30 +476,40 @@ ipcMain.handle('library:importFiles', async () => {
   `);
 
   const transaction = database.transaction((selectedPaths) => {
-    let added = 0;
+    let addedCount = 0;
+    let skippedCount = 0;
 
     for (const selectedPath of selectedPaths) {
       const filePath = path.resolve(selectedPath);
 
-      if (!fs.existsSync(filePath)) continue;
-      if (findExisting.get(filePath)) continue;
+      if (!fs.existsSync(filePath) || findExisting.get(filePath)) {
+        skippedCount++;
+        continue;
+      }
 
       const title = path.basename(
         filePath,
         path.extname(filePath)
-      ).replace(/[._-]+/g, ' ');
+      );
 
       insert.run(title, filePath);
-      added++;
+      addedCount++;
     }
 
-    return added;
+    return { addedCount, skippedCount };
   });
 
-  const addedCount = transaction(result.filePaths);
+  const summary = transaction(result.filePaths);
+  const importedRows = getDb().prepare(
+    `SELECT id, title, file_path FROM videos
+     WHERE file_path IN (${result.filePaths.map(() => '?').join(',')})
+       AND (thumbnail_url IS NULL OR thumbnail_url = '')`
+  ).all(...result.filePaths);
+  void scheduleDesktopThumbnails(importedRows);
 
   return {
-    addedCount,
+    ...summary,
+    errors: [],
     videos: listVideos({ type: 'local' })
   };
 });
@@ -458,15 +539,16 @@ ipcMain.handle('library:addYouTubeItems', (_event, items) => {
     let added = 0;
 
     for (const item of rows) {
-      if (!item?.youtubeId) continue;
-      if (findExisting.get(String(item.youtubeId))) continue;
+      const youtubeId = String(item?.youtubeId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{11}$/.test(youtubeId)) continue;
+      if (findExisting.get(youtubeId)) continue;
 
       insert.run({
         title: String(item.title || 'Untitled').slice(0, 500),
         channelTitle: String(item.channelTitle || '').slice(0, 300),
         channelId: String(item.channelId || ''),
-        youtubeId: String(item.youtubeId),
-        youtubeUrl: String(item.youtubeUrl || ''),
+        youtubeId,
+        youtubeUrl: `https://www.youtube.com/watch?v=${youtubeId}`,
         thumbnailUrl: String(item.thumbnailUrl || ''),
         description: String(item.description || '').slice(0, 4000)
       });
@@ -681,6 +763,147 @@ ipcMain.handle('channels:fetch', async (_event, payload = {}) => {
   };
 });
 
+
+/* -------------------------------------------------------
+   OPTIONAL LOCAL VIDEO ENHANCEMENT (FFmpeg required)
+------------------------------------------------------- */
+
+ipcMain.handle('enhancement:inspect', async (_event, videoId) => {
+  const video = getDb().prepare(
+    'SELECT id, title, file_path FROM videos WHERE id = ?'
+  ).get(Number(videoId));
+  if (!video || !video.file_path) {
+    throw new Error('Choose a local video from your library.');
+  }
+  const metadata = await inspectMedia(video.file_path);
+  return {
+    videoId: video.id,
+    title: video.title,
+    ...metadata,
+    preferredEncoder: detectHardwareEncoder(),
+    estimates: {
+      '720p': estimateOutputSizeBytes(metadata, { resolution: '720p' }),
+      '1080p': estimateOutputSizeBytes(metadata, { resolution: '1080p' }),
+      '1440p': estimateOutputSizeBytes(metadata, { resolution: '1440p' }),
+      '2160p': estimateOutputSizeBytes(metadata, { resolution: '2160p' })
+    }
+  };
+});
+
+ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
+  const videoId = Number(payload.videoId);
+  const resolution = String(payload.resolution || '1080p');
+  const denoise = Boolean(payload.denoise);
+  const sharpen = Boolean(payload.sharpen);
+  if (!Number.isInteger(videoId) || videoId <= 0) throw new Error('Invalid video selection.');
+  if (!['720p', '1080p', '1440p', '2160p'].includes(resolution)) throw new Error('Unsupported output resolution.');
+  if (enhancementJobs.has(videoId)) throw new Error('Enhancement is already running for this video.');
+
+  const video = getDb().prepare(
+    'SELECT id, title, file_path, tags, description FROM videos WHERE id = ?'
+  ).get(videoId);
+  if (!video || !video.file_path || !fs.existsSync(video.file_path)) {
+    throw new Error('The original local video file is missing.');
+  }
+
+  const metadata = await inspectMedia(video.file_path);
+  const transfer = String(metadata.colorTransfer || '').toLowerCase();
+  if (transfer.includes('smpte2084') || transfer.includes('arib-std-b67')) {
+    throw new Error('HDR source detected. This FFmpeg preset is SDR-only; HDR tone mapping is not enabled, so the original was left untouched.');
+  }
+  const estimate = estimateOutputSizeBytes(metadata, { resolution });
+  const outputDirectory = path.join(dataDir, 'Enhanced');
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const disk = fs.statfsSync(outputDirectory);
+  const freeBytes = disk.bavail * disk.bsize;
+  if (estimate > 0 && freeBytes < estimate * 1.2) {
+    throw new Error('Not enough free storage for this enhancement. Free space or choose a lower output resolution.');
+  }
+
+  const safeBase = path.basename(video.file_path, path.extname(video.file_path))
+    .replace(/[<>:"/\\|?*]/g, '_').slice(0, 100) || 'LocalTube video';
+  const outputPath = path.join(
+    outputDirectory,
+    safeBase + '.enhanced-' + resolution + '-' + Date.now() + '.mp4'
+  );
+
+  const onProgress = (progress, etaSeconds) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('enhancement:progress', { videoId, progress, etaSeconds });
+    }
+  };
+  const enhancementOptions = {
+    resolution, denoise, sharpen,
+    portrait: metadata.height > metadata.width
+  };
+  let job = startEnhancement(
+    video.file_path,
+    outputPath,
+    { ...enhancementOptions, encoder: detectHardwareEncoder() },
+    metadata.durationSeconds,
+    onProgress
+  );
+  job.cancelled = false;
+  enhancementJobs.set(videoId, job);
+
+  try {
+    try {
+      await job.promise;
+    } catch (hardwareError) {
+      if (job.cancelled || job.encoder === 'libx264') throw hardwareError;
+      try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch {}
+      // A compiled hardware encoder may still lack a working driver/device.
+      // Retry with the reliable software encoder rather than failing the job.
+      job = startEnhancement(
+        video.file_path,
+        outputPath,
+        { ...enhancementOptions, encoder: 'libx264' },
+        metadata.durationSeconds,
+        onProgress
+      );
+      job.cancelled = false;
+      enhancementJobs.set(videoId, job);
+      await job.promise;
+    }
+    const outputMetadata = await inspectMedia(outputPath);
+    if (!outputMetadata.durationSeconds || outputMetadata.width < 2 || outputMetadata.height < 2) {
+      throw new Error('The enhanced output failed media validation.');
+    }
+    const enhancedTitle = video.title + ' · Enhanced ' + resolution;
+    const insert = getDb().prepare(`
+      INSERT INTO videos(title, channel_title, file_path, thumbnail_url, description, tags, enhanced_from_id)
+      VALUES(?, 'Enhanced videos', ?, '', ?, ?, ?)
+    `);
+    const result = insert.run(
+      enhancedTitle,
+      outputPath,
+      video.description || '',
+      [video.tags || '', 'enhanced', resolution].filter(Boolean).join(','),
+      videoId
+    );
+    const enhancedVideo = getDb().prepare('SELECT * FROM videos WHERE id = ?').get(result.lastInsertRowid);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('enhancement:progress', { videoId, progress: 100, completed: true });
+      mainWindow.webContents.send('history:updated');
+    }
+    return { success: true, video: mapVideo(enhancedVideo), outputPath, metadata: outputMetadata };
+  } catch (error) {
+    try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch {}
+    throw error;
+  } finally {
+    enhancementJobs.delete(videoId);
+  }
+});
+
+ipcMain.handle('enhancement:cancel', (_event, videoId) => {
+  const id = Number(videoId);
+  const job = enhancementJobs.get(id);
+  if (!job) return { cancelled: false };
+  job.cancelled = true;
+  job.child.kill('SIGTERM');
+  return { cancelled: true };
+});
+
 // Return a safe file:// URL for a local video.
 ipcMain.handle('app:getVideoUrl', (_event, videoId) => {
   const video = getDb().prepare(
@@ -782,8 +1005,21 @@ ipcMain.handle('notes:loadPath', (_event, videoId) => {
 
 // Read notes file.
 ipcMain.handle('notes:read', (_event, filePath) => {
+  const requestedPath = String(filePath || '');
+  if (!requestedPath) return '';
+
+  // Only read note files previously selected through LocalTube's Save dialog.
+  // The renderer cannot use this bridge to read arbitrary files on the PC.
+  const allowed = getDb().prepare(
+    "SELECT value FROM settings WHERE key LIKE 'notes:%'"
+  ).all().some(row => path.resolve(row.value) === path.resolve(requestedPath));
+
+  if (!allowed) {
+    throw new Error('This file is not a saved LocalTube notes file.');
+  }
+
   try {
-    return fs.readFileSync(String(filePath), 'utf8');
+    return fs.readFileSync(requestedPath, 'utf8');
   } catch {
     return '';
   }
@@ -804,17 +1040,22 @@ ipcMain.handle('notes:autoSave', (_event, payload = {}) => {
     'SELECT value FROM settings WHERE key = ?'
   ).get(`notes:${videoId}`)?.value || '';
 
-  // Update the existing TXT file if it is available.
-  if (savedPath && fs.existsSync(path.dirname(savedPath))) {
-    fs.writeFileSync(savedPath, content, 'utf8');
-  }
-
-  // Always keep an autosaved copy in SQLite.
+  // Persist the recovery draft first so an unavailable or read-only TXT
+  // destination can never prevent the user's latest notes from being saved.
   database.prepare(`
     INSERT INTO settings(key, value)
     VALUES(?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `).run(`notes-draft:${videoId}`, content);
+
+  // Keep the exported TXT file in sync when its destination is still writable.
+  if (savedPath && fs.existsSync(path.dirname(savedPath))) {
+    try {
+      fs.writeFileSync(savedPath, content, 'utf8');
+    } catch (error) {
+      console.warn('[LocalTube] Could not update exported notes file:', error);
+    }
+  }
 
   return {
     saved: true,
@@ -891,7 +1132,8 @@ ipcMain.handle('settings:save', (_event, settings = {}) => {
 
   const transaction = getDb().transaction(() => {
     for (const key of allowedSettings) {
-      if (Object.prototype.hasOwnProperty.call(settings, key)) {
+      if (Object.prototype.hasOwnProperty.call(settings, key) &&
+          typeof settings[key] === 'boolean') {
         save.run(
           `focus:${key}`,
           JSON.stringify(settings[key])
@@ -937,10 +1179,7 @@ ipcMain.handle('player:open', async (_event, videoId) => {
     WHERE video_id = ?
   `).get(Number(videoId));
 
-  const resumeSeconds =
-    savedProgress && !savedProgress.completed
-      ? Math.max(0, Number(savedProgress.position_seconds) || 0)
-      : 0;
+  const resumeSeconds = getSafeResumePosition(savedProgress);
 
   // Determine the playback source before creating the player window.
   let playerType;

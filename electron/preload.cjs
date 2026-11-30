@@ -72,6 +72,21 @@ ipcRenderer.invoke('settings:get'),
 saveFocusSettings: settings =>
 ipcRenderer.invoke('settings:save', settings),
 
+inspectEnhancement: videoId =>
+ipcRenderer.invoke('enhancement:inspect', videoId),
+
+startEnhancement: payload =>
+ipcRenderer.invoke('enhancement:start', payload),
+
+cancelEnhancement: videoId =>
+ipcRenderer.invoke('enhancement:cancel', videoId),
+
+onEnhancementProgress: callback =>
+subscribe('enhancement:progress', callback),
+
+onThumbnailUpdated: callback =>
+subscribe('library:thumbnailUpdated', callback),
+
 // Events
 onHistoryUpdated: callback =>
 subscribe('history:updated', callback),
