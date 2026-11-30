@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 @CapacitorPlugin(name = "LocalMedia")
 public class LocalMediaPlugin extends Plugin {
@@ -135,6 +136,43 @@ public class LocalMediaPlugin extends Plugin {
 
 
     @PluginMethod
+    public void deleteVideoCopy(PluginCall call) {
+        String requestedPath = call.getString("path");
+        if (requestedPath == null || requestedPath.trim().isEmpty()) {
+            call.reject("A video path is required.");
+            return;
+        }
+        try {
+            File videoDirectory = new File(getContext().getFilesDir(), "LocalTube/videos").getCanonicalFile();
+            File target = new File(requestedPath).getCanonicalFile();
+            if (!videoDirectory.equals(target.getParentFile()) || !target.isFile()) {
+                call.reject("The requested file is not a managed LocalTube video copy.");
+                return;
+            }
+            if (!target.delete()) {
+                call.reject("Could not remove the unused video copy.");
+                return;
+            }
+            JSObject response = new JSObject();
+            response.put("deleted", true);
+            call.resolve(response);
+        } catch (Exception error) {
+            call.reject("Could not remove the unused video copy: " + error.getMessage(), error);
+        }
+    }
+
+    private String thumbnailCacheKey(File source) {
+        String identity = source.getAbsolutePath() + ":" + source.length() + ":" + source.lastModified();
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
+            StringBuilder key = new StringBuilder();
+            for (byte value : digest) key.append(String.format("%02x", value));
+            return key.toString();
+        } catch (Exception error) {
+            return Integer.toHexString(identity.hashCode());
+        }
+    }
+    @PluginMethod
     public void createThumbnail(PluginCall call) {
         String sourcePath = call.getString("path");
 
@@ -159,9 +197,7 @@ public class LocalMediaPlugin extends Plugin {
             return;
         }
 
-        String cacheKey = Integer.toHexString(
-            (source.getAbsolutePath() + ":" + source.length() + ":" + source.lastModified()).hashCode()
-        );
+        String cacheKey = thumbnailCacheKey(source);
         File outputFile = new File(thumbnailDirectory, cacheKey + ".jpg");
 
         // Reuse the persisted poster on subsequent library refreshes.
