@@ -174,6 +174,7 @@ test('Android local library caches video metadata for duration and resolution', 
   assert.ok(nativeMedia.includes('METADATA_KEY_DURATION'));
   assert.ok(platform.includes('LocalMedia.inspectVideo'));
   assert.ok(platform.includes('media_duration_seconds'));
+  assert.ok(platform.includes('media_inspected = 1'));
   assert.ok(app.includes("sortBy === 'duration'"));
   assert.ok(app.includes('Longest first'));
 });
