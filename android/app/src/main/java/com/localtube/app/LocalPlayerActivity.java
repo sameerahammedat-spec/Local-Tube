@@ -519,6 +519,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putLong("position_" + videoId, PlaybackProgress.safeResumePosition(lastPositionMs, lastDurationMs))
             .putLong("duration_" + videoId, lastDurationMs)
+            .putBoolean("completed_" + videoId, PlaybackProgress.isCompleted(lastPositionMs, lastDurationMs))
             .apply();
     }
 
