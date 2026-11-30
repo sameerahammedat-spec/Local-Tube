@@ -213,3 +213,11 @@ test('desktop caches probed video metadata and reuses poster cache with bounded 
   assert.ok(main.includes('Math.min(2, rows.length)'));
   assert.ok(migrations.includes("['media_duration_seconds', 'REAL DEFAULT 0']"));
 });
+
+
+test('YouTube player flushes a final progress sample when Android backgrounds the Activity', () => {
+  const activity = read('../android/app/src/main/java/com/localtube/app/YouTubePlayerActivity.java');
+  assert.ok(activity.includes('protected void onPause()'));
+  assert.ok(activity.includes('LocalTubeBridge.onProgress(player.getCurrentTime()'));
+  assert.ok(activity.includes('persistCheckpointLocked();'));
+});
