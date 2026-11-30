@@ -4,11 +4,13 @@ const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const Database = require('better-sqlite3');
 const { normalizeProgressPayload, getSafeResumePosition } = require('./playback-progress.cjs');
+const { inspectMedia, startEnhancement, estimateOutputSizeBytes } = require('./video-enhancement.cjs');
 
 const dataDir = path.join(app.getPath('userData'), 'LocalTube');
 
 let db;
 let mainWindow;
+const enhancementJobs = new Map();
 
 function getDb() {
   if (db) return db;
@@ -116,6 +118,16 @@ const schemaVersion = db.pragma('user_version', { simple: true });
 if (schemaVersion < 1) {
   db.exec(`INSERT INTO video_search(video_search) VALUES('rebuild');`);
   db.pragma('user_version = 1');
+}
+
+// Additive lineage column: enhanced copies point to their untouched original.
+const currentSchemaVersion = db.pragma('user_version', { simple: true });
+if (currentSchemaVersion < 2) {
+  const videoColumns = db.pragma('table_info(videos)');
+  if (!videoColumns.some(column => column.name === 'enhanced_from_id')) {
+    db.exec('ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER');
+  }
+  db.pragma('user_version = 2');
 }
 
   return db;
@@ -668,6 +680,118 @@ ipcMain.handle('channels:fetch', async (_event, payload = {}) => {
       channelId: channel.id
     })
   };
+});
+
+
+/* -------------------------------------------------------
+   OPTIONAL LOCAL VIDEO ENHANCEMENT (FFmpeg required)
+------------------------------------------------------- */
+
+ipcMain.handle('enhancement:inspect', async (_event, videoId) => {
+  const video = getDb().prepare(
+    'SELECT id, title, file_path FROM videos WHERE id = ?'
+  ).get(Number(videoId));
+  if (!video || !video.file_path) {
+    throw new Error('Choose a local video from your library.');
+  }
+  const metadata = await inspectMedia(video.file_path);
+  return {
+    videoId: video.id,
+    title: video.title,
+    ...metadata,
+    estimates: {
+      '720p': estimateOutputSizeBytes(metadata, { resolution: '720p' }),
+      '1080p': estimateOutputSizeBytes(metadata, { resolution: '1080p' }),
+      '1440p': estimateOutputSizeBytes(metadata, { resolution: '1440p' }),
+      '2160p': estimateOutputSizeBytes(metadata, { resolution: '2160p' })
+    }
+  };
+});
+
+ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
+  const videoId = Number(payload.videoId);
+  const resolution = String(payload.resolution || '1080p');
+  const denoise = Boolean(payload.denoise);
+  const sharpen = Boolean(payload.sharpen);
+  if (!Number.isInteger(videoId) || videoId <= 0) throw new Error('Invalid video selection.');
+  if (!['720p', '1080p', '1440p', '2160p'].includes(resolution)) throw new Error('Unsupported output resolution.');
+  if (enhancementJobs.has(videoId)) throw new Error('Enhancement is already running for this video.');
+
+  const video = getDb().prepare(
+    'SELECT id, title, file_path, tags, description FROM videos WHERE id = ?'
+  ).get(videoId);
+  if (!video || !video.file_path || !fs.existsSync(video.file_path)) {
+    throw new Error('The original local video file is missing.');
+  }
+
+  const metadata = await inspectMedia(video.file_path);
+  const estimate = estimateOutputSizeBytes(metadata, { resolution });
+  const outputDirectory = path.join(dataDir, 'Enhanced');
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const disk = fs.statfsSync(outputDirectory);
+  const freeBytes = disk.bavail * disk.bsize;
+  if (estimate > 0 && freeBytes < estimate * 1.2) {
+    throw new Error('Not enough free storage for this enhancement. Free space or choose a lower output resolution.');
+  }
+
+  const safeBase = path.basename(video.file_path, path.extname(video.file_path))
+    .replace(/[<>:"/\\|?*]/g, '_').slice(0, 100) || 'LocalTube video';
+  const outputPath = path.join(
+    outputDirectory,
+    safeBase + '.enhanced-' + resolution + '-' + Date.now() + '.mp4'
+  );
+
+  const job = startEnhancement(
+    video.file_path,
+    outputPath,
+    { resolution, denoise, sharpen },
+    metadata.durationSeconds,
+    progress => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('enhancement:progress', { videoId, progress });
+      }
+    }
+  );
+  enhancementJobs.set(videoId, job);
+
+  try {
+    await job.promise;
+    const outputMetadata = await inspectMedia(outputPath);
+    if (!outputMetadata.durationSeconds || outputMetadata.width < 2 || outputMetadata.height < 2) {
+      throw new Error('The enhanced output failed media validation.');
+    }
+    const enhancedTitle = video.title + ' · Enhanced ' + resolution;
+    const insert = getDb().prepare(`
+      INSERT INTO videos(title, channel_title, file_path, thumbnail_url, description, tags, enhanced_from_id)
+      VALUES(?, 'Enhanced videos', ?, '', ?, ?, ?)
+    `);
+    const result = insert.run(
+      enhancedTitle,
+      outputPath,
+      video.description || '',
+      [video.tags || '', 'enhanced', resolution].filter(Boolean).join(','),
+      videoId
+    );
+    const enhancedVideo = getDb().prepare('SELECT * FROM videos WHERE id = ?').get(result.lastInsertRowid);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('enhancement:progress', { videoId, progress: 100, completed: true });
+      mainWindow.webContents.send('history:updated');
+    }
+    return { success: true, video: mapVideo(enhancedVideo), outputPath, metadata: outputMetadata };
+  } catch (error) {
+    try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch {}
+    throw error;
+  } finally {
+    enhancementJobs.delete(videoId);
+  }
+});
+
+ipcMain.handle('enhancement:cancel', (_event, videoId) => {
+  const id = Number(videoId);
+  const job = enhancementJobs.get(id);
+  if (!job) return { cancelled: false };
+  job.child.kill('SIGTERM');
+  return { cancelled: true };
 });
 
 // Return a safe file:// URL for a local video.
