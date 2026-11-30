@@ -177,3 +177,14 @@ test('Android local library caches video metadata for duration and resolution', 
   assert.ok(app.includes("sortBy === 'duration'"));
   assert.ok(app.includes('Longest first'));
 });
+
+
+test('desktop local library creates cached posters with bounded FFmpeg concurrency', () => {
+  const main = read('../electron/main.cjs');
+  const engine = read('../electron/video-enhancement.cjs');
+  const preload = read('../electron/preload.cjs');
+  assert.ok(main.includes('Math.min(2, rows.length)'));
+  assert.ok(main.includes('scheduleMissingDesktopThumbnails()'));
+  assert.ok(engine.includes('function extractThumbnail(inputPath, outputPath)'));
+  assert.ok(preload.includes("subscribe('library:thumbnailUpdated', callback)"));
+});
