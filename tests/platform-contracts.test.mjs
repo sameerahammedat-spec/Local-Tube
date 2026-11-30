@@ -76,3 +76,23 @@ test('Android launches with the branded splash screen before Capacitor starts', 
   assert.match(styles, /windowSplashScreenAnimatedIcon/);
   assert.match(styles, /postSplashScreenTheme/);
 });
+
+
+test('Android import removes a copied file when it is not inserted into the library', () => {
+  const platform = read('../src/platform/index.js');
+  assert.ok(platform.includes('let stored = false'));
+  assert.ok(platform.includes('LocalMedia.deleteVideoCopy'));
+  assert.ok(platform.includes('stored = true'));
+});
+
+test('native cleanup only deletes managed files in the private video directory', () => {
+  const nativeMedia = read('../android/app/src/main/java/com/localtube/app/LocalMediaPlugin.java');
+  assert.ok(nativeMedia.includes('getFilesDir(), "LocalTube/videos"'));
+  assert.ok(nativeMedia.includes('videoDirectory.equals(target.getParentFile())'));
+});
+
+test('desktop FTS index rebuild is not performed on every startup', () => {
+  const main = read('../electron/main.cjs');
+  assert.ok(main.includes('indexedVideoCount'));
+  assert.ok(main.includes('sourceVideoCount > 0 && indexedVideoCount === 0'));
+});
