@@ -221,3 +221,14 @@ test('YouTube player flushes a final progress sample when Android backgrounds th
   assert.ok(activity.includes('LocalTubeBridge.onProgress(player.getCurrentTime()'));
   assert.ok(activity.includes('persistCheckpointLocked();'));
 });
+
+
+test('recovered completed playback checkpoints are reconciled into SQLite history', () => {
+  const platform = read('../src/platform/index.js');
+  const service = read('../android/app/src/main/java/com/localtube/app/LocalPlaybackService.java');
+  const plugin = read('../android/app/src/main/java/com/localtube/app/LocalPlayerPlugin.java');
+  assert.ok(service.includes('putBoolean("completed_" + id'));
+  assert.ok(plugin.includes('response.put("completed", completed)'));
+  assert.ok(platform.includes('checkpoint?.completed && checkpointDuration > 0'));
+  assert.ok(platform.includes('positionSeconds: checkpointDuration * 0.9'));
+});
