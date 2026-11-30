@@ -964,7 +964,7 @@ function App() {
             </div>
 
             <VideoGrid
-              videos={videos}
+              videos={sortedVisibleVideos}
               selected={selected}
               onSelect={setSelected}
               onPlay={openVideo}
