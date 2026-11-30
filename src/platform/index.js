@@ -1120,9 +1120,23 @@ async function androidOpenPlayer(videoId) {
       checkpointDuration > 0 && checkpointPosition < checkpointDuration;
     const historyValid = saved && !Boolean(saved.completed) &&
       savedDuration > 0 && savedPosition < savedDuration;
-    const resumePositionSeconds = checkpointValid
+    if (checkpoint?.completed && checkpointDuration > 0) {
+      await androidRecordProgress({
+        videoId: video.id,
+        positionSeconds: checkpointDuration * 0.9,
+        durationSeconds: checkpointDuration
+      });
+    } else if (checkpointValid && checkpointPosition > savedPosition) {
+      await androidRecordProgress({
+        videoId: video.id,
+        positionSeconds: checkpointPosition,
+        durationSeconds: checkpointDuration
+      });
+    }
+
+    const resumePositionSeconds = checkpointValid && checkpointPosition > savedPosition
       ? checkpointPosition
-      : historyValid ? savedPosition : 0;
+      : historyValid ? savedPosition : checkpointValid ? checkpointPosition : 0;
 
     const playbackResult = await YouTubePlayer.play({
       videoId: video.youtube_id,
@@ -1186,10 +1200,13 @@ return playbackResult;
     ) / 1000;
 
   // Save a recovered checkpoint before playback starts.
-  if (
-    resumePositionMs > 0 ||
-    checkpointDurationSeconds > 0
-  ) {
+  if (checkpoint?.completed && checkpointDurationSeconds > 0) {
+    await androidRecordProgress({
+      videoId: video.id,
+      positionSeconds: checkpointDurationSeconds * 0.9,
+      durationSeconds: checkpointDurationSeconds
+    });
+  } else if (resumePositionMs > 0 && checkpointDurationSeconds > 0) {
     await androidRecordProgress({
       videoId: video.id,
       positionSeconds: resumePositionMs / 1000,
