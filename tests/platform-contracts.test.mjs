@@ -164,3 +164,16 @@ test('Android local playback supplies a bounded playlist for native previous and
   assert.ok(plugin.includes('putParcelableArrayListExtra("queue", queueItems)'));
   assert.ok(activity.includes('controller.setMediaItems(mediaItems, queueIndex'));
 });
+
+
+test('Android local library caches video metadata for duration and resolution', () => {
+  const nativeMedia = read('../android/app/src/main/java/com/localtube/app/LocalMediaPlugin.java');
+  const platform = read('../src/platform/index.js');
+  const app = read('../src/main.jsx');
+  assert.ok(nativeMedia.includes('public void inspectVideo(PluginCall call)'));
+  assert.ok(nativeMedia.includes('METADATA_KEY_DURATION'));
+  assert.ok(platform.includes('LocalMedia.inspectVideo'));
+  assert.ok(platform.includes('media_duration_seconds'));
+  assert.ok(app.includes("sortBy === 'duration'"));
+  assert.ok(app.includes('Longest first'));
+});
