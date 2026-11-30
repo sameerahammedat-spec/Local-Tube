@@ -84,6 +84,9 @@ ipcRenderer.invoke('enhancement:cancel', videoId),
 onEnhancementProgress: callback =>
 subscribe('enhancement:progress', callback),
 
+onThumbnailUpdated: callback =>
+subscribe('library:thumbnailUpdated', callback),
+
 // Events
 onHistoryUpdated: callback =>
 subscribe('history:updated', callback),
