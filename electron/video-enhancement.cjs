@@ -53,9 +53,9 @@ function detectHardwareEncoder() {
   });
   if (result.error || result.status !== 0) return 'libx264';
   const output = String(result.stdout || '') + String(result.stderr || '');
-  if (/\\bh264_nvenc\\b/.test(output)) return 'h264_nvenc';
-  if (/\\bh264_qsv\\b/.test(output)) return 'h264_qsv';
-  if (/\\bh264_amf\\b/.test(output)) return 'h264_amf';
+  if (/\bh264_nvenc\b/.test(output)) return 'h264_nvenc';
+  if (/\bh264_qsv\b/.test(output)) return 'h264_qsv';
+  if (/\bh264_amf\b/.test(output)) return 'h264_amf';
   return 'libx264';
 }
 
