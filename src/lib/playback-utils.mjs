@@ -68,10 +68,23 @@ export function normalizeProgressSample(positionSeconds, durationSeconds) {
 /** Prefer the saved title; retain numeric local filenames but avoid exposing numeric YouTube record IDs. */
 export function getDisplayVideoTitle(video = {}) {
   const title = String(video.title || '').trim();
-  if (title && (!/^\d{6,}$/.test(title) || video.isLocal || video.file_path)) return title;
+  const isLocal = Boolean(video.isLocal || video.file_path);
+
+  // Older imports sometimes stored the SQLite row ID as the title.
+  // Recover the human-readable filename from the actual copied media path.
+  if (isLocal && (!title || /^\d{6,}$/.test(title))) {
+    const rawPath = String(video.file_path || '').split(/[?#]/, 1)[0];
+    let decodedPath = rawPath;
+    try { decodedPath = decodeURIComponent(rawPath); } catch { /* keep original path */ }
+    const fileName = decodedPath.split(/[\\/]/).filter(Boolean).pop() || '';
+    const withoutExtension = fileName.replace(/\.[^.]+$/, '').trim();
+    if (withoutExtension) return withoutExtension.replace(/_/g, ' ');
+  }
+
+  if (title) return title;
   const channel = String(video.channel_title || '').trim();
   if (channel) return channel;
-  return video.isLocal || video.file_path ? 'Untitled local video' : 'YouTube video';
+  return isLocal ? 'Untitled local video' : 'YouTube video';
 }
 
 /** Native Android file pickers report user dismissal as a rejected promise on some versions. */
