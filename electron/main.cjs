@@ -827,9 +827,9 @@ ipcMain.handle('enhancement:start', async (_event, payload = {}) => {
     safeBase + '.enhanced-' + resolution + '-' + Date.now() + '.mp4'
   );
 
-  const onProgress = progress => {
+  const onProgress = (progress, etaSeconds) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('enhancement:progress', { videoId, progress });
+      mainWindow.webContents.send('enhancement:progress', { videoId, progress, etaSeconds });
     }
   };
   const enhancementOptions = {
