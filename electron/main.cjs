@@ -403,7 +403,7 @@ ipcMain.handle('library:importFiles', async () => {
       const title = path.basename(
         filePath,
         path.extname(filePath)
-      ).replace(/[._-]+/g, ' ');
+      );
 
       insert.run(title, filePath);
       addedCount++;
