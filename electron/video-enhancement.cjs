@@ -156,6 +156,7 @@ function startEnhancement(inputPath, outputPath, options, durationSeconds, onPro
   const child = spawn('ffmpeg', args, { windowsHide: true });
   let stderr = '';
   let pending = '';
+  const startedAt = Date.now();
   child.stdout.on('data', chunk => {
     pending += chunk.toString();
     const lines = pending.split(/\r?\n/);
@@ -167,7 +168,10 @@ function startEnhancement(inputPath, outputPath, options, durationSeconds, onPro
     }
     const micros = Number(values.out_time_us || values.out_time_ms || 0);
     if (durationSeconds > 0 && Number.isFinite(micros)) {
-      onProgress?.(Math.min(99, Math.max(0, micros / 1_000_000 / durationSeconds * 100)));
+      const percent = Math.min(99, Math.max(0, micros / 1_000_000 / durationSeconds * 100));
+      const elapsedSeconds = (Date.now() - startedAt) / 1000;
+      const etaSeconds = percent > 0 ? Math.max(0, elapsedSeconds * (100 - percent) / percent) : null;
+      onProgress?.(percent, etaSeconds);
     }
   });
   child.stderr.on('data', chunk => { stderr += chunk.toString(); });
@@ -178,7 +182,7 @@ function startEnhancement(inputPath, outputPath, options, durationSeconds, onPro
     });
     child.once('close', code => {
       if (code === 0) {
-        onProgress?.(100);
+        onProgress?.(100, 0);
         resolve(outputPath);
       } else reject(new Error(stderr.trim() || 'FFmpeg exited with code ' + code));
     });
