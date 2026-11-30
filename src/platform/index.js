@@ -1156,11 +1156,30 @@ return playbackResult;
     });
   }
 
+  const queueResult = await db.query(
+    `SELECT id, title, file_path
+     FROM videos
+     WHERE file_path <> ''
+     ORDER BY created_at DESC, id DESC
+     LIMIT 300`
+  );
+  const queue = (queueResult.values || [])
+    .filter(item => item.file_path)
+    .map(item => ({
+      videoId: String(item.id),
+      title: item.title || 'LocalTube',
+      path: item.file_path
+    }));
+  if (!queue.some(item => item.videoId === id)) {
+    queue.push({ videoId: id, title: video.title || 'LocalTube', path: video.file_path });
+  }
+
   const playbackResult = await LocalPlayer.play({
     path: video.file_path,
     title: video.title || 'LocalTube',
     videoId: id,
-    resumePositionMs
+    resumePositionMs,
+    queue
   });
 
   // Save the final player position when Android returns it.
@@ -1169,7 +1188,7 @@ return playbackResult;
     playbackResult.videoId
   ) {
     await androidRecordProgress({
-      videoId: video.id,
+      videoId: Number(playbackResult.videoId) || video.id,
       positionSeconds: playbackResult.positionSeconds,
       durationSeconds: playbackResult.durationSeconds
     });
