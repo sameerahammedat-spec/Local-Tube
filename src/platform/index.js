@@ -113,6 +113,17 @@ async function getAndroidDb() {
         `);
       }
 
+      // Additive enhancement lineage metadata; existing rows remain untouched.
+      const refreshedColumns = await db.query('PRAGMA table_info(videos)');
+      const hasEnhancedFromId = (refreshedColumns.values || []).some(
+        column => column.name === 'enhanced_from_id'
+      );
+      if (!hasEnhancedFromId) {
+        await db.execute(
+          'ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER'
+        );
+      }
+
       // Create indexes only AFTER tables and migration exist.
       // Older databases may already contain duplicate catalogue entries.
       // Rebuild lookup indexes as non-unique so an upgrade never fails or
