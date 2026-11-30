@@ -89,3 +89,19 @@ test('recognizes Android picker dismissal without treating it as an error', () =
   assert.equal(isUserCancelledPicker({ code: 'CANCELED' }), true);
   assert.equal(isUserCancelledPicker(new Error('Permission denied')), false);
 });
+
+
+test('numeric legacy local titles display the actual filename from the media path', async () => {
+  const { getDisplayVideoTitle } = await import('../src/lib/playback-utils.mjs');
+  assert.equal(
+    getDisplayVideoTitle({ title: '1000118597', isLocal: true, file_path: '/data/LocalTube/videos/Why_You_Were_Created.mp4' }),
+    'Why You Were Created'
+  );
+});
+
+test('local video tiles do not render device or YouTube source folder chips', () => {
+  const app = read('../src/main.jsx');
+  const grid = app.slice(app.indexOf('function VideoGrid'), app.indexOf('createRoot('));
+  assert.doesNotMatch(grid, /ON DEVICE|ON THIS DEVICE|source-chip/);
+  assert.match(grid, /getDisplayVideoTitle\(video\)/);
+});
