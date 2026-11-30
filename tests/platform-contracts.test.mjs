@@ -133,3 +133,21 @@ test('desktop local imports preserve the original filename instead of rewriting 
   assert.ok(main.includes('path.basename(\n        filePath,\n        path.extname(filePath)\n      );'));
   assert.ok(!main.includes(".replace(/[._-]+/g, ' ');"));
 });
+
+
+test('desktop enhancement preserves the original and registers a separate library copy', () => {
+  const main = read('../electron/main.cjs');
+  const engine = read('../electron/video-enhancement.cjs');
+  const preload = read('../electron/preload.cjs');
+  assert.ok(main.includes("path.join(dataDir, 'Enhanced')"));
+  assert.ok(main.includes('enhanced_from_id'));
+  assert.ok(main.includes("ipcMain.handle('enhancement:cancel'"));
+  assert.ok(engine.includes('force_original_aspect_ratio=decrease'));
+  assert.ok(engine.includes("'-c:v', 'libx264'"));
+  assert.ok(preload.includes("ipcRenderer.invoke('enhancement:start', payload)"));
+});
+
+test('Android enhancement lineage migration is additive', () => {
+  const platform = read('../src/platform/index.js');
+  assert.ok(platform.includes('ALTER TABLE videos ADD COLUMN enhanced_from_id INTEGER'));
+});
