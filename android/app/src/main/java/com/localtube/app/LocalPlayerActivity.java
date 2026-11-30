@@ -252,7 +252,7 @@ public class LocalPlayerActivity extends AppCompatActivity {
         if (aspectMode == AspectRatioFrameLayout.RESIZE_MODE_FIT) {
             next = AspectRatioFrameLayout.RESIZE_MODE_ZOOM;
             label = "CROP";
-        } else if (mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+        } else if (aspectMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
             next = AspectRatioFrameLayout.RESIZE_MODE_FILL;
             label = "FILL";
         } else {
