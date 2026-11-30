@@ -96,3 +96,32 @@ test('desktop FTS index rebuild is not performed on every startup', () => {
   assert.ok(main.includes('indexedVideoCount'));
   assert.ok(main.includes('sourceVideoCount > 0 && indexedVideoCount === 0'));
 });
+
+
+test('YouTube progress is checkpointed natively and can be recovered after process death', () => {
+  const activity = read('../android/app/src/main/java/com/localtube/app/YouTubePlayerActivity.java');
+  const plugin = read('../android/app/src/main/java/com/localtube/app/YouTubePlayerPlugin.java');
+  const platform = read('../src/platform/index.js');
+  assert.ok(activity.includes('persistCheckpointLocked()'));
+  assert.ok(activity.includes('localtube_youtube_playback'));
+  assert.ok(plugin.includes('public void getCheckpoint(PluginCall call)'));
+  assert.ok(platform.includes('YouTubePlayer.getCheckpoint'));
+  assert.ok(platform.includes('YouTubePlayer.clearCheckpoint'));
+});
+
+test('Media3 service configures audio focus and CPU wake during local playback', () => {
+  const service = read('../android/app/src/main/java/com/localtube/app/LocalPlaybackService.java');
+  const manifest = read('../android/app/src/main/AndroidManifest.xml');
+  assert.ok(service.includes('setAudioAttributes(audioAttributes, true)'));
+  assert.ok(service.includes('setWakeMode(C.WAKE_MODE_LOCAL)'));
+  assert.ok(manifest.includes('android.permission.WAKE_LOCK'));
+});
+
+test('native local player exposes seek, speed, aspect, A-B repeat, sleep timer and PiP', () => {
+  const activity = read('../android/app/src/main/java/com/localtube/app/LocalPlayerActivity.java');
+  const manifest = read('../android/app/src/main/AndroidManifest.xml');
+  for (const feature of ['SEEK_INTERVAL_MS', 'PlaybackParameters', 'RESIZE_MODE_ZOOM', 'setAbRepeat', 'showSleepTimer', 'enterPictureInPictureMode']) {
+    assert.ok(activity.includes(feature), `Missing player capability: ${feature}`);
+  }
+  assert.ok(manifest.includes('android:supportsPictureInPicture="true"'));
+});
