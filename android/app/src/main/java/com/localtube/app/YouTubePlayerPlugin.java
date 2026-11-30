@@ -42,6 +42,41 @@ public class YouTubePlayerPlugin extends Plugin {
         );
     }
 
+
+    @PluginMethod
+    public void getCheckpoint(PluginCall call) {
+        String videoId = call.getString("videoId");
+        if (videoId == null || !videoId.matches("[a-zA-Z0-9_-]{11}")) {
+            call.reject("Invalid YouTube video ID.");
+            return;
+        }
+        android.content.SharedPreferences prefs = getContext().getSharedPreferences(
+            "localtube_youtube_playback", android.content.Context.MODE_PRIVATE
+        );
+        JSObject response = new JSObject();
+        response.put("positionSeconds", prefs.getLong("position_" + videoId, 0L) / 1000.0);
+        response.put("durationSeconds", prefs.getLong("duration_" + videoId, 0L) / 1000.0);
+        response.put("completed", prefs.getBoolean("completed_" + videoId, false));
+        call.resolve(response);
+    }
+
+    @PluginMethod
+    public void clearCheckpoint(PluginCall call) {
+        String videoId = call.getString("videoId");
+        if (videoId == null || !videoId.matches("[a-zA-Z0-9_-]{11}")) {
+            call.reject("Invalid YouTube video ID.");
+            return;
+        }
+        getContext().getSharedPreferences(
+            "localtube_youtube_playback", android.content.Context.MODE_PRIVATE
+        ).edit()
+            .remove("position_" + videoId)
+            .remove("duration_" + videoId)
+            .remove("completed_" + videoId)
+            .apply();
+        call.resolve();
+    }
+
     @ActivityCallback
     private void handleYouTubePlayerResult(
         PluginCall call,
