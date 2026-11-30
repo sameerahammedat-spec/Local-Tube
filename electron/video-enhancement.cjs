@@ -24,6 +24,9 @@ function parseProbeMetadata(payload) {
     frameRate: Number.isFinite(frameRate) ? frameRate : 0,
     videoCodec: String(video.codec_name || 'unknown'),
     audioCodec: String(audio?.codec_name || 'none'),
+    colorTransfer: String(video.color_transfer || 'unknown'),
+    colorPrimaries: String(video.color_primaries || 'unknown'),
+    colorSpace: String(video.color_space || 'unknown'),
     bitrate: Number(data.format?.bit_rate || video.bit_rate || 0),
     sizeBytes: Number(data.format?.size || 0),
     format: String(data.format?.format_name || 'unknown')
